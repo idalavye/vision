@@ -1,7 +1,32 @@
-# Vision
+<p align="center">
+  <img src="docs/images/icon.png" width="128" height="128" alt="Vision's icon: a dot inside two rings">
+</p>
 
-A desktop assistant for one engineer. A **task** is the core item: it has a unique id (`T-14`) and binds a Jira issue,
-GitLab merge requests, Slack threads and coding-agent sessions. Events on anything bound flow into the task.
+<h1 align="center">Vision</h1>
+
+<p align="center">
+  A desktop assistant for one engineer, on macOS.<br>
+  Your tasks in one place, each with its Jira issue, merge requests, Slack threads and coding sessions.
+</p>
+
+<p align="center">
+  <a href="https://github.com/idalavye/vision/releases/latest"><img src="https://img.shields.io/github/v/release/idalavye/vision?label=release&color=0369a1" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/macOS-15%2B%20%C2%B7%20Apple%20Silicon-0369a1" alt="macOS 15 or later, Apple Silicon">
+</p>
+
+![Vision's Home: the chat in the centre, your tasks in a rail on the right](docs/images/home.png)
+
+A **task** is the core item: it has a unique id (`T-14`) and binds a Jira issue, GitLab merge requests, Slack threads
+and coding-agent sessions. Events on anything bound flow into the task, in order. Vision drafts; nothing is sent until
+you send it.
+
+![A task's flow: what is bound to it, and every event in order](docs/images/task.png)
+
+## Install
+
+Download `Vision-<version>-arm64.dmg` from [the latest release](https://github.com/idalavye/vision/releases/latest),
+open it and drag Vision to Applications. The app carries its core and a Node runtime inside it, so there is nothing
+else to install. Your data lives in `~/.vision`.
 
 Design: [mockups](https://claude.ai/artifact/JwjMhqMhm1QxwX6gGuLeTy) ·
 [clickable prototype](https://claude.ai/artifact/UXRsmmfXdnVeZRcRFTPd32)
