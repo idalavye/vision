@@ -51,7 +51,7 @@ event may wake a task: a task in `later` or `done` moves back to `waiting`.
    `~/.vision`) and opens `vision.sqlite`.
 2. The webhook listener starts on `127.0.0.1`, port `VISION_HOOKS_PORT` (default `4747`). If that port is taken, it
    takes any free port for this run and logs which. `0` asks for a free port outright.
-3. The built-in extensions load, in order: `sessions`, `assistant`, `webhooks`.
+3. The built-in extensions load, in order: `sessions`, `assistant`, `webhooks`, `gitlab`, `slack`.
 4. Your extensions load from `<data folder>/extensions/`, in name order.
 5. The kernel serves the app until the app closes stdin. Then every `shutdown` listener runs, the listener closes, and
    the store closes.
@@ -108,6 +108,12 @@ concurrently and each reply carries its request's `id`.
 | `connection.clear` | assistant | Stops using the connection. |
 | `chat.send` | assistant | `{ text, requestId? }` → `{ text, submissionId }`. |
 | `webhooks.info` | webhooks | `{ url, token }` for the custom webhook. |
+| `gitlab.test`, `slack.test` | gitlab, slack | Checks a token and says who it is, as `{ ok, sentence }`. |
+| `gitlab.connect`, `slack.connect` | gitlab, slack | Starts reading with `{ address?, token }`. The token stays in memory. |
+| `gitlab.disconnect`, `slack.disconnect` | gitlab, slack | Stops reading. |
+| `gitlab.status`, `slack.status` | gitlab, slack | Whether it is connected, as whom, and how much it follows. |
+| `gitlab.resolve`, `slack.resolve` | gitlab, slack | Turns a pasted link or name into the ref to bind, `{ ref, label }`, after checking it exists. |
+| `gitlab.poll`, `slack.poll` | gitlab, slack | Reads once now instead of waiting for the next round. |
 
 ### Notifications to the app
 
@@ -158,7 +164,8 @@ awaited; the others are not.
 ## Limits today
 
 - The chat assistant has no tools yet. An extension cannot give it one; the hook will be `vision.registerTool`, built on
-  Pi Durable's `defineTool`.
+  Pi Durable's `defineTool`. Until then the assistant is handed the list of open tasks with a message whenever that
+  list has changed.
 - Extensions load once, at start. There is no reload and no unload.
 - Extensions run inside the core's process with your permissions. There is no sandbox. Install only code you trust.
 - The store has no migrations yet. The schema is created if it is missing and otherwise left as it is.

@@ -1,0 +1,89 @@
+# Connecting GitLab and Slack
+
+Both connect with a token you create, in **Settings → Tools**. Vision only reads: it never posts, comments, approves
+or changes anything. Tokens are kept in the macOS Keychain and handed to the core in memory.
+
+Neither needs a webhook or a public address. Vision asks each service what is new every 30 seconds, so it works from
+behind a firewall.
+
+## GitLab
+
+**What you get.** For every merge request a task binds: comments and review comments, approvals, new commits, the
+pipeline's verdict, merged or closed. A comment from someone else, or a failed pipeline, moves the task back to
+"waiting on you". The binding's label follows the merge request (`open · pipeline failed`).
+
+**Connect.**
+
+1. In GitLab: your avatar → **Edit profile** → **Access tokens** → **Add new token**. Name it "Vision", pick the
+   **read_api** scope, create it and copy the token (`glpat-…`).
+2. In Vision: **Settings → Tools → GitLab**. Leave the address empty for gitlab.com, or enter your company's GitLab.
+   Paste the token, press **Test**, then **Connect**.
+
+**Follow a merge request.** Open a task → **Bind an issue or merge request** → paste the merge request's link
+(or write `group/project!7`). Vision checks that it exists and binds it as `group/project!7`.
+
+Binding takes note of where the merge request stands and replays nothing; what happens after that flows in.
+
+## Slack
+
+**What you get.** A task follows Slack in two ways:
+
+- **A thread, always.** Every new message in it lands in the task.
+- **A channel, when related.** Only messages that mention you, or that name the task or something it binds (its issue
+  key, a merge request such as `!7`), land in it, each with the reason it matched.
+
+**Connect.**
+
+1. Go to <https://api.slack.com/apps> → **Create New App** → **From a manifest**, pick the workspace, and paste:
+
+   ```yaml
+   display_information:
+     name: Vision
+     description: Lets Vision read the threads and channels my tasks follow.
+   oauth_config:
+     scopes:
+       user:
+         - channels:history
+         - groups:history
+         - channels:read
+         - groups:read
+         - users:read
+   settings:
+     org_deploy_enabled: false
+     socket_mode_enabled: false
+     token_rotation_enabled: false
+   ```
+
+2. **Install to Workspace**, then open **OAuth & Permissions** and copy the **User OAuth Token** (`xoxp-…`).
+3. In Vision: **Settings → Tools → Slack**. Paste the token, press **Test**, then **Connect**.
+
+The token acts as you, so Vision sees the channels you are in. All five scopes are read-only.
+
+**Follow a thread.** In Slack, on the thread's first message: **⋯ → Copy link**. In Vision, open a task →
+**Follow in Slack** → paste the link.
+
+**Follow a channel.** Open a task → **Follow in Slack** → write `#channel-name`.
+
+## Trying it with demo accounts
+
+A free GitLab account and a free Slack workspace are enough.
+
+1. **GitLab.** Create a project, push a branch and open a merge request. Create a token and connect as above. In
+   Vision, create a task and bind the merge request's link. Then, as a second user or yourself from the browser, add a
+   comment on the merge request: within half a minute it appears in the task's flow. Your own comments arrive as
+   "You" and do not wake the task; someone else's do.
+2. **Slack.** Create a workspace and a channel, say `#demo`. Create the app and connect as above. Post a message in
+   `#demo`, copy its link and follow it from the same task. Reply in the thread from another member (or a second
+   account): the reply lands in the task. To try the channel rule, follow `#demo` from the task and post a message
+   that names the merge request (`!1`) or the task's id.
+
+**Watching** shows each connection, how much it follows, and any problem it ran into.
+
+## Limits today
+
+- Read-only. Replying from Vision (a drafted comment you send with a button) is not built.
+- Polling, every 30 seconds. Nothing arrives sooner than that.
+- Slack's channel rule is a word match, not a judgment: it does not yet ask the model whether a message is related.
+- A merge request is followed once a task binds it. Vision does not yet find the merge requests assigned to you on
+  its own.
+- Jira has no extension yet.

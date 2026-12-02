@@ -254,7 +254,7 @@ struct TaskRow: View {
     var current = false
 
     private var boundText: String {
-        task.bindings.isEmpty ? "nothing bound yet" : task.bindings.map { $0.kind == .session ? "\($0.label): \($0.ref)" : $0.ref }.joined(separator: " · ")
+        task.bindings.isEmpty ? "nothing bound yet" : task.bindings.map { $0.kind == .session ? "\($0.label): \($0.ref)" : $0.name }.joined(separator: " · ")
     }
 
     var body: some View {
@@ -583,8 +583,12 @@ struct TaskView: View {
                                 ForEach(task.bindings, id: \.self) { binding in
                                     Chip {
                                         Glyph(kind: binding.kind.rawValue, size: 14)
-                                        Text(binding.ref).font(.vMono)
-                                        if !binding.label.isEmpty { Text(binding.label).font(.vMeta) }
+                                        if binding.isOpaque {
+                                            Text(binding.name).font(.vMeta)
+                                        } else {
+                                            Text(binding.ref).font(.vMono)
+                                            if !binding.label.isEmpty { Text(binding.label).font(.vMeta) }
+                                        }
                                     }
                                 }
                                 Button("Bind a session") { picker = picker == .session ? nil : .session }.buttonStyle(QuietButtonStyle())
@@ -662,7 +666,6 @@ private struct BindPicker: View {
     let picking: TaskView.Picking
     var done: () -> Void
     @State private var text = ""
-    @State private var always = true
 
     private var free: [AgentSession] {
         model.sessions.filter { session in !task.bindings.contains { $0.kind == .session && $0.ref == session.title } }
@@ -675,11 +678,21 @@ private struct BindPicker: View {
         done()
     }
 
+    private func typed(_ kind: BindingKind, _ label: String) {
+        let value = text
+        Task { await model.bindTyped(task.id, kind: kind, text: value, label: label) }
+        done()
+    }
+
     private func submit() {
         switch picking {
         case .session: bind(.session, text, "pi")
-        case .slack: bind(.slack, text, always ? "thread, always" : "channel, when related")
-        case .work: bind(text.hasPrefix("!") ? .gitlab : .jira, text, "")
+        case .slack:
+            // A message's link follows its thread; a name follows the channel.
+            typed(.slack, text.contains("/archives/") ? "thread, always" : "channel, when related")
+        case .work:
+            let mergeRequest = text.contains("merge_requests") || text.contains("!")
+            typed(mergeRequest ? .gitlab : .jira, "")
         }
     }
 
@@ -693,10 +706,9 @@ private struct BindPicker: View {
                 }
                 PlainField(prompt: "Session name, like review PAY-1312", text: $text, onSubmit: submit).frame(width: 260)
             case .slack:
-                PlainField(prompt: "#channel, or paste a thread link", text: $text, onSubmit: submit).frame(width: 260)
-                Button(always ? "Thread, always" : "Channel, when related") { always.toggle() }.buttonStyle(ActionButtonStyle())
+                PlainField(prompt: "Paste a message's link for its thread, or #channel", text: $text, onSubmit: submit).frame(width: 340)
             case .work:
-                PlainField(prompt: "PAY-1312, or !482 for a merge request", text: $text, onSubmit: submit).frame(width: 280)
+                PlainField(prompt: "PAY-1312, or paste a merge request's link", text: $text, onSubmit: submit).frame(width: 320)
             }
             Button(picking == .slack ? "Follow" : "Bind", action: submit).buttonStyle(ActionButtonStyle(primary: true))
             Button("Cancel", action: done).buttonStyle(QuietButtonStyle())

@@ -224,6 +224,12 @@ Each is an ordinary extension and a reference for writing your own.
 | `sessions` | `core/src/extensions/sessions/` | pi's sessions, read from `~/.pi/agent/sessions` |
 | `assistant` | `core/src/extensions/assistant/` | The chat assistant on Pi Durable, and the AI connection methods |
 | `webhooks` | `core/src/extensions/webhooks.ts` | A token-protected endpoint that writes into a task's flow |
+| `gitlab` | `core/src/extensions/gitlab/` | Comments, approvals, commits and pipelines on the merge requests your tasks bind |
+| `slack` | `core/src/extensions/slack/` | Threads a task follows always, and channels it follows when a message is related |
+
+`gitlab` and `slack` are the pattern for a service that has to be asked: a token handed over by the app and kept in
+memory, a poll on a timer, a note of what was last seen so only what is new becomes an event, and a `resolve` method
+that turns what a person pastes into the ref a task binds. How to connect them: [integrations.md](integrations.md).
 
 ### Custom webhooks
 

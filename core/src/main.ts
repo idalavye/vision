@@ -2,7 +2,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Extension } from "./api.js";
 import assistant from "./extensions/assistant/index.js";
+import gitlab from "./extensions/gitlab/index.js";
 import sessions from "./extensions/sessions/index.js";
+import slack from "./extensions/slack/index.js";
 import webhooks from "./extensions/webhooks.js";
 import { Kernel } from "./kernel/kernel.js";
 import { RpcError } from "./kernel/rpc.js";
@@ -13,6 +15,8 @@ const BUILT_IN: [string, Extension][] = [
 	["sessions", sessions],
 	["assistant", assistant],
 	["webhooks", webhooks],
+	["gitlab", gitlab],
+	["slack", slack],
 ];
 
 // Everything Vision keeps lives in one folder in your home directory: ~/.vision.

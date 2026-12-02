@@ -12,9 +12,43 @@ const dataDir = mkdtempSync(join(tmpdir(), "vision-smoke-"));
 // Anthropic's model list and streamed Messages API. It starts first so the core can be pointed at it.
 let sawKey = "";
 let sawModel = "";
+const gitlabDemo = { pipeline: "running", notes: [{ id: 10, body: "Opened for review.", system: false, type: null as string | null, author: { id: 7, name: "You Yourself" } }] };
+const slackDemo = {
+	thread: [{ ts: "1700000000.000100", user: "U0SELIN", text: "Staging webhooks are timing out again." }],
+	channel: [] as { ts: string; user: string; text: string }[],
+};
 let sawAnthropicKey = "";
 let sawAnthropicBody: Record<string, unknown> = {};
 const fake = createServer((request, response) => {
+	const reply = (status: number, body: unknown) => response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(body));
+	const url = new URL(request.url ?? "/", "http://stand-in");
+
+	// GitLab's REST API: who the token is, one merge request, its notes.
+	if (url.pathname.startsWith("/api/v4/")) {
+		if (request.headers["private-token"] !== "glpat-test") return void reply(401, { message: "401 Unauthorized" });
+		const path = (request.url ?? "").slice("/api/v4".length).split("?")[0];
+		if (path === "/user") return void reply(200, { id: 7, username: "you", name: "You Yourself" });
+		if (path === "/projects/demo%2Fpayments/merge_requests/7") {
+			return void reply(200, { iid: 7, title: "Add retry to webhook dispatcher", state: "opened", head_pipeline: { status: gitlabDemo.pipeline } });
+		}
+		if (path === "/projects/demo%2Fpayments/merge_requests/7/notes") return void reply(200, [...gitlabDemo.notes].reverse());
+		return void reply(404, { message: "404 Not Found" });
+	}
+
+	// Slack's Web API: every answer is 200 with an `ok` flag.
+	if (url.pathname.startsWith("/slack/")) {
+		if (request.headers.authorization !== "Bearer xoxp-test") return void reply(200, { ok: false, error: "invalid_auth" });
+		const method = url.pathname.slice("/slack/".length);
+		const oldest = Number(url.searchParams.get("oldest") ?? 0);
+		if (method === "auth.test") return void reply(200, { ok: true, team: "Demo", user: "you", user_id: "U0SELF" });
+		if (method === "users.info") return void reply(200, { ok: true, user: { real_name: "Selin" } });
+		if (method === "conversations.info") return void reply(200, { ok: true, channel: { name: "payments-eng" } });
+		if (method === "conversations.list") return void reply(200, { ok: true, channels: [{ id: "C0CHANNEL1", name: "incidents" }], response_metadata: { next_cursor: "" } });
+		if (method === "conversations.replies") return void reply(200, { ok: true, messages: slackDemo.thread.filter((m) => Number(m.ts) >= oldest) });
+		if (method === "conversations.history") return void reply(200, { ok: true, messages: slackDemo.channel.filter((m) => Number(m.ts) > oldest).reverse() });
+		return void reply(200, { ok: false, error: "unknown_method" });
+	}
+
 	const anthropicKey = request.headers["x-api-key"];
 	if (typeof anthropicKey === "string") {
 		sawAnthropicKey = anthropicKey;
@@ -94,7 +128,7 @@ writeFileSync(
 );
 writeFileSync(join(dataDir, "extensions", "broken.js"), "export default function () { throw new Error('It broke on purpose.'); }\n");
 const child = spawn(process.execPath, [join(here, "main.js")], {
-	env: { ...process.env, VISION_DATA_DIR: dataDir, VISION_HOOKS_PORT: "0", VISION_ANTHROPIC_URL: origin },
+	env: { ...process.env, VISION_DATA_DIR: dataDir, VISION_HOOKS_PORT: "0", VISION_ANTHROPIC_URL: origin, VISION_SLACK_URL: `${origin}/slack`, VISION_GITLAB_POLL_MS: "3600000", VISION_SLACK_POLL_MS: "3600000" },
 	stdio: ["pipe", "pipe", "inherit"],
 });
 
@@ -191,6 +225,49 @@ try {
 	const echo = await call<{ id: string; seen: number }>("echo.seen");
 	check("the user extension heard the event", echo.id === "echo" && echo.seen >= 1, echo.seen);
 
+	// GitLab, against the stand-in: connect, bind a merge request from its link, and only what is new becomes an event.
+	const demo = await call<T>("tasks.create", { title: "Demo integrations" });
+	const badLab = await call<{ ok: boolean; sentence: string }>("gitlab.test", { address: origin, token: "glpat-wrong" });
+	check("GitLab reports a refused token", !badLab.ok, badLab.sentence);
+	const lab = await call<{ connected: boolean; user: string }>("gitlab.connect", { address: origin, token: "glpat-test" });
+	check("gitlab.connect says who the token is", lab.connected && lab.user === "you", lab.user);
+	const mr = await call<{ ref: string; label: string }>("gitlab.resolve", { text: `${origin}/demo/payments/-/merge_requests/7` });
+	check("a merge request's link resolves to its ref", mr.ref === "demo/payments!7" && mr.label === "open · pipeline running", `${mr.ref} (${mr.label})`);
+	await call("tasks.bind", { id: demo.id, kind: "gitlab", ref: mr.ref, label: mr.label });
+	await call("tasks.setState", { id: demo.id, state: "later" });
+	const firstLook = await call<{ checked: number; delivered: number }>("gitlab.poll");
+	check("the first look replays nothing", firstLook.checked === 1 && firstLook.delivered === 0, firstLook);
+	gitlabDemo.notes.push({ id: 11, body: "Does the retry cover a 502 from the provider?", system: false, type: "DiffNote", author: { id: 9, name: "Elif" } });
+	gitlabDemo.pipeline = "failed";
+	const secondLook = await call<{ delivered: number }>("gitlab.poll");
+	const afterLab = await call<{ state: string; last: string; flow: { kind: string; who: string }[]; bindings: { kind: string; label: string }[] }>("tasks.get", { id: demo.id });
+	check("a review comment and a failed pipeline arrive", secondLook.delivered === 2 && afterLab.flow.some((e) => e.kind === "Review comment" && e.who === "Elif") && afterLab.flow.some((e) => e.kind === "Pipeline"), afterLab.last);
+	check("they wake the task and refresh the binding's label", afterLab.state === "waiting" && afterLab.bindings.some((b) => b.kind === "gitlab" && b.label === "open · pipeline failed"));
+
+	// Slack, against the stand-in: a thread followed always, a channel followed when related.
+	const badSlack = await call<{ ok: boolean; sentence: string }>("slack.test", { token: "xoxp-wrong" });
+	check("Slack reports a refused token", !badSlack.ok, badSlack.sentence);
+	const team = await call<{ connected: boolean; team: string }>("slack.connect", { token: "xoxp-test" });
+	check("slack.connect says which workspace", team.connected && team.team === "Demo", team.team);
+	const thread = await call<{ ref: string; label: string }>("slack.resolve", { text: "https://demo.slack.com/archives/C0THREAD1/p1700000000000100" });
+	check("a message's link resolves to its thread", thread.ref === "C0THREAD1:1700000000.000100" && thread.label === "#payments-eng thread, always", `${thread.ref} (${thread.label})`);
+	const channel = await call<{ ref: string; label: string }>("slack.resolve", { text: "#incidents" });
+	check("a channel resolves by name", channel.ref === "#incidents" && channel.label === "channel, when related", channel.ref);
+	await call("tasks.bind", { id: demo.id, kind: "slack", ref: thread.ref, label: thread.label });
+	await call("tasks.bind", { id: demo.id, kind: "slack", ref: channel.ref, label: channel.label });
+	const quiet = await call<{ checked: number; delivered: number }>("slack.poll");
+	// The sample tasks follow channels the stand-in does not have; those are reported, and do not stop the rest.
+	check("following Slack replays nothing", quiet.checked === 2 && quiet.delivered === 0, quiet);
+	const soon = (offset: number) => (Date.now() / 1000 + offset).toFixed(6);
+	slackDemo.thread.push({ ts: "1700000001.000200", user: "U0SELIN", text: "<@U0SELF> can you confirm it is safe to revert?" });
+	slackDemo.channel.push({ ts: soon(5), user: "U0SELIN", text: "Anyone up for lunch?" }, { ts: soon(6), user: "U0SELIN", text: "Same timeouts as the failed job on !7." });
+	const heard = await call<{ delivered: number }>("slack.poll");
+	const afterSlack = await call<{ flow: { who: string; text: string; note: string | null }[] }>("tasks.get", { id: demo.id });
+	const inThread = afterSlack.flow.find((e) => e.note === "In a thread you follow.");
+	const related = afterSlack.flow.find((e) => e.note === "Matched to this task: mentions !7.");
+	check("the thread's reply arrives, with the mention readable", heard.delivered === 2 && inThread?.who === "Selin · #payments-eng" && inThread.text.includes("@you"), inThread?.text);
+	check("the channel delivers only the related message", related?.who === "Selin · #incidents" && !afterSlack.flow.some((e) => e.text.includes("lunch")), related?.text);
+
 	const address = `${origin}/v1`;
 	try {
 		const plain = await call<{ ok: boolean; sentence?: string }>("connection.check", { providerId: "custom", address: "http://gateway.example.com/v1" });
@@ -235,6 +312,7 @@ try {
 		check("chat answers through Anthropic's Messages API", fromClaude.text === "Claude here: three tasks wait.", fromClaude.text);
 		check("the key went out as x-api-key", sawAnthropicKey === "sk-ant-test");
 		const { messages: _messages, system: _system, ...shape } = sawAnthropicBody;
+		check("the assistant is given the open tasks", JSON.stringify(sawAnthropicBody.messages).includes(`${demo.id} [waiting on them] Demo integrations`));
 		check("the request names the model and streams", sawAnthropicBody.model === "claude-opus-5-5" && sawAnthropicBody.stream === true, JSON.stringify(shape));
 	} finally {
 		fake.close();

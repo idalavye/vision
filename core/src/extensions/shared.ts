@@ -1,0 +1,42 @@
+/** Small things the service extensions (GitLab, Slack) share. */
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
+
+/** A service's address, checked: https anywhere, http on this computer only. No trailing slash. Throws a sentence. */
+export function serviceAddress(address: string, fallback: string): string {
+	const typed = address.trim() || fallback;
+	let url: URL;
+	try {
+		url = new URL(typed);
+	} catch {
+		throw new Error("That is not an address. Start it with https://.");
+	}
+	if (!(url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK.has(url.hostname)))) {
+		throw new Error("Use an https:// address, or http:// for this computer only.");
+	}
+	return typed.replace(/\/+$/, "");
+}
+
+export function loadJson<T>(file: string, fallback: T): T {
+	if (!existsSync(file)) return fallback;
+	try {
+		return JSON.parse(readFileSync(file, "utf8")) as T;
+	} catch {
+		return fallback;
+	}
+}
+
+export function saveJson(file: string, value: unknown): void {
+	writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+}
+
+export const param = (params: Record<string, unknown>, key: string): string => (typeof params[key] === "string" ? (params[key] as string).trim() : "");
+
+/** One line, cut to length, for an event's text. */
+export function clip(text: string, max = 320): string {
+	const line = text.replace(/\s+/g, " ").trim();
+	return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
+}
+
+export const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));

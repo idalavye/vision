@@ -20,6 +20,7 @@ export default function assistant(vision: VisionAPI): void {
 	let open: Promise<Assistant> | undefined;
 
 	async function use(next: ActiveConnection | undefined): Promise<void> {
+		lastBoard = "";
 		const previous = open;
 		open = undefined;
 		connection = next;
@@ -27,6 +28,18 @@ export default function assistant(vision: VisionAPI): void {
 	}
 
 	const label = () => (connection ? `${connection.providerId}/${connection.model}` : null);
+
+	let lastBoard = "";
+	/** Every open task in a few lines: id, state, title, what it binds, its latest event. */
+	function taskBoard(): string {
+		const open = vision.tasks.list().filter((task) => task.state !== "done");
+		if (open.length === 0) return "[Vision: the engineer has no open tasks right now.]";
+		const lines = open.map((task) => {
+			const bound = task.bindings.map((b) => `${b.kind} ${b.ref}${b.label ? ` (${b.label})` : ""}`).join(", ") || "nothing bound";
+			return `- ${task.id} [${task.state === "waiting" ? "waiting on them" : "can wait"}] ${task.title}. Bound: ${bound}. Latest: ${task.last || "nothing yet"}`;
+		});
+		return `[Vision: the engineer's open tasks right now, for your reference. Do not repeat this list unless asked.]\n${lines.join("\n")}`;
+	}
 
 	vision.registerMethod("connection.providers", () => Object.values(PROVIDERS));
 	vision.registerMethod("connection.current", () => ({ model: label() }));
@@ -53,7 +66,13 @@ export default function assistant(vision: VisionAPI): void {
 		const message = text(p, "text");
 		if (!message) throw new Error('"text" must be a non-empty string');
 		open ??= Assistant.open(join(vision.dataDir, "durable.sqlite"), connection);
-		return (await open).ask(message, text(p, "requestId") || randomUUID());
+		// The assistant has no tools yet, so what it knows about your tasks travels with the message: the list, whenever
+		// it differs from the one it was last given.
+		const board = taskBoard();
+		const content = board === lastBoard ? message : `${board}\n\nThe engineer says: ${message}`;
+		const answer = await (await open).ask(content, text(p, "requestId") || randomUUID());
+		lastBoard = board;
+		return answer;
 	});
 	vision.on("shutdown", () => use(undefined));
 }

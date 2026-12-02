@@ -323,25 +323,114 @@ private struct ModelField: View {
 
 // MARK: - Tools
 
+/// A service Vision reads through one of the core's extensions, connected with a token.
+struct Tool: Identifiable, Hashable {
+    let id: String
+    let name: String
+    let hint: String
+    var defaultAddress = ""
+    let tokenLabel: String
+    let tokenPlaceholder: String
+    /// What the token must be allowed to do.
+    let tokenHelp: String
+    let linkTitle: String
+
+    static let gitlab = Tool(
+        id: "gitlab", name: "GitLab", hint: "Merge requests: comments, approvals, new commits and pipelines.",
+        defaultAddress: "https://gitlab.com", tokenLabel: "Access token", tokenPlaceholder: "glpat-…",
+        tokenHelp: "A personal access token with the read_api scope. Vision only reads.", linkTitle: "Create a token in GitLab"
+    )
+    static let slack = Tool(
+        id: "slack", name: "Slack", hint: "Threads you follow, and channels when a message is about your task.",
+        tokenLabel: "User token", tokenPlaceholder: "xoxp-…",
+        tokenHelp: "Scopes: channels:history, groups:history, channels:read, groups:read, users:read. Vision only reads.",
+        linkTitle: "Create a Slack app"
+    )
+    static let all = [gitlab, slack]
+
+    @MainActor var address: String { Settings.string("tools.\(id).address") ?? "" }
+    @MainActor var tokenMask: String? { Settings.string("tools.\(id).keyTail").map { String(repeating: "•", count: 16) + $0 } }
+
+    /// Where the token is made.
+    func link(address: String) -> URL? {
+        if id == "slack" { return URL(string: "https://api.slack.com/apps") }
+        let base = address.trimmingCharacters(in: .whitespaces).isEmpty ? defaultAddress : address.trimmingCharacters(in: .whitespaces)
+        return URL(string: base.hasSuffix("/") ? String(base.dropLast()) : base).map { $0.appendingPathComponent("-/user_settings/personal_access_tokens") }
+    }
+}
+
+/// What is being typed into the tools list.
+@MainActor
+@Observable
+final class ToolForm {
+    var open: String?
+    var address = ""
+    var token = ""
+    var replacing = false
+    var busy = false
+    var sentence: String?
+    var good = false
+
+    init(open: String? = nil) { self.open = open }
+
+    func toggle(_ tool: Tool) {
+        open = open == tool.id ? nil : tool.id
+        address = tool.address
+        token = ""
+        replacing = false
+        sentence = nil
+        good = false
+    }
+
+    func test(_ tool: Tool, _ app: AppModel) async {
+        busy = true
+        let answer = await app.testTool(tool.id, address: address, typedToken: token)
+        busy = false
+        sentence = answer.sentence
+        good = answer.ok
+    }
+
+    func connect(_ tool: Tool, _ app: AppModel) async {
+        busy = true
+        let problem = await app.connectTool(tool.id, address: address, typedToken: token)
+        busy = false
+        sentence = problem ?? "Connected."
+        good = problem == nil
+        if problem == nil {
+            token = ""
+            replacing = false
+        }
+    }
+}
+
 private struct ToolRow: Identifiable {
     let id: String
     let name: String
     let hint: String
     let tag: String
     var active = false
+    var tool: Tool?
 }
 
 struct ToolsList: View {
     @Environment(AppModel.self) private var model
+    // In a snapshot render the GitLab row starts open, so the picture shows the form.
+    @State private var form = ToolForm(open: Snapshotter.folder == nil ? nil : "gitlab")
+
+    private func source(_ id: String) -> WatchSource? { model.sources.first { $0.id == id } }
 
     private var rows: [ToolRow] {
-        func source(_ id: String) -> WatchSource? { model.sources.first { $0.id == id } }
         let pi = source("pi")
         let count = model.sessions.filter { $0.tool == "pi" }.count
-        var rows = [
-            ToolRow(id: "gitlab", name: "GitLab", hint: "Merge requests, review threads and pipelines. Its extension is not built yet.", tag: "Not yet"),
+        var rows = Tool.all.map { tool in
+            let connected = model.toolsConnected.contains(tool.id)
+            return ToolRow(
+                id: tool.id, name: tool.name, hint: connected ? (source(tool.id)?.detail ?? tool.hint) : tool.hint,
+                tag: connected ? "Connected" : tool.tokenMask == nil ? "Set up" : "Token saved", active: connected, tool: tool
+            )
+        }
+        rows += [
             ToolRow(id: "jira", name: "Jira", hint: "Issues you own, review or QA. Its extension is not built yet.", tag: "Not yet"),
-            ToolRow(id: "slack", name: "Slack", hint: "Threads and channels you follow. Its extension is not built yet.", tag: "Not yet"),
             ToolRow(
                 id: "pi", name: "pi sessions",
                 hint: pi?.on == true ? "\(Rich.count(count)) session\(count == 1 ? "" : "s") in the last week. Read from pi's session files." : (pi?.detail ?? "Not found on this Mac."),
@@ -357,7 +446,79 @@ struct ToolsList: View {
 
     var body: some View {
         ListBox(items: rows) { row in
-            RowHead(name: row.name, hint: row.hint, tag: row.tag, active: row.active)
+            if let tool = row.tool {
+                let open = form.open == tool.id
+                VStack(alignment: .leading, spacing: 0) {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.2)) { form.toggle(tool) }
+                    } label: {
+                        RowHead(name: row.name, hint: row.hint, tag: row.tag, active: row.active, chevron: open)
+                    }
+                    .buttonStyle(.plain)
+                    if open {
+                        ToolBody(tool: tool, form: form).padding(.horizontal, 14).padding(.bottom, 14).transition(.opacity)
+                    }
+                }
+                .background(row.active ? P.primaryLight : .clear)
+            } else {
+                RowHead(name: row.name, hint: row.hint, tag: row.tag, active: row.active)
+            }
+        }
+    }
+}
+
+private struct ToolBody: View {
+    @Environment(AppModel.self) private var model
+    let tool: Tool
+    @Bindable var form: ToolForm
+
+    private var connected: Bool { model.toolsConnected.contains(tool.id) }
+    private var hasSavedToken: Bool { tool.tokenMask != nil }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if !tool.defaultAddress.isEmpty {
+                FormField(label: "Address", placeholder: tool.defaultAddress, hint: "Leave it empty for \(tool.defaultAddress). A company's own GitLab goes here.", text: $form.address)
+            }
+            if hasSavedToken && !form.replacing {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(tool.tokenLabel).font(.system(size: 12, weight: .semibold))
+                    HStack(spacing: 8) {
+                        Text(tool.tokenMask ?? "").font(.system(size: 12, design: .monospaced)).foregroundStyle(P.textSecondary)
+                        Button("Replace") { form.replacing = true }.buttonStyle(QuietButtonStyle())
+                    }
+                    .frame(height: 30)
+                }
+            } else {
+                FormField(label: tool.tokenLabel, placeholder: tool.tokenPlaceholder, hint: tool.tokenHelp + " Kept in the Keychain on this Mac.", secure: true, text: $form.token)
+                if let url = tool.link(address: form.address) {
+                    Link(tool.linkTitle, destination: url).font(.system(size: 12, weight: .semibold)).foregroundStyle(P.primary)
+                }
+            }
+            HStack(spacing: 10) {
+                Button(form.busy ? "Working…" : "Test") { Task { await form.test(tool, model) } }
+                    .buttonStyle(ActionButtonStyle())
+                    .disabled(form.busy)
+                Button(connected ? "Reconnect" : "Connect") { Task { await form.connect(tool, model) } }
+                    .buttonStyle(ActionButtonStyle(primary: true))
+                    .disabled(form.busy || (form.token.isEmpty && !hasSavedToken))
+                    .opacity(form.token.isEmpty && !hasSavedToken ? 0.45 : 1)
+                Text(form.sentence ?? (form.token.isEmpty && !hasSavedToken ? "Add a token to test it." : "Check it before you rely on it."))
+                    .font(.vMeta)
+                    .foregroundStyle(form.sentence == nil ? P.textSecondary : form.good ? P.success : P.caution)
+                    .textSelection(.enabled)
+            }
+            if connected || hasSavedToken {
+                Button("Remove from this device") {
+                    Task {
+                        await model.disconnectTool(tool.id)
+                        form.toggle(tool)
+                        form.toggle(tool)
+                    }
+                }
+                .buttonStyle(QuietButtonStyle())
+                .padding(.leading, -8)
+            }
         }
     }
 }
@@ -456,7 +617,7 @@ struct OnboardingView: View {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Connect the tools Vision watches.").font(.vHeading)
-                    Text("Each one arrives as an extension. Sessions and custom webhooks work today; GitLab, Jira and Slack come next.")
+                    Text("GitLab and Slack connect with a token each; Vision only reads them. Every one is optional and can be added later in Settings.")
                         .font(.vMeta).foregroundStyle(P.textSecondary)
                 }
                 .rise()
@@ -472,7 +633,7 @@ struct OnboardingView: View {
         let count = model.sessions.filter { $0.tool == "pi" }.count
         let lines: [(String, String)] = [
             ("Model", model.connectionSummary ?? "No AI connection yet. Add one in Settings when you are ready."),
-            ("Tools", "Custom webhooks are on. GitLab, Jira and Slack are not available yet."),
+            ("Tools", model.toolsSummary),
             ("Sessions", model.sources.first { $0.id == "pi" }?.on == true
                 ? "pi found, \(Rich.count(count).lowercased()) session\(count == 1 ? "" : "s"). Name one with an issue key and it binds to its task."
                 : "pi was not found on this Mac."),

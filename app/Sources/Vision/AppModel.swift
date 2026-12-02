@@ -38,6 +38,8 @@ final class AppModel {
     /// The AI provider in use, and which providers have a key saved on this Mac.
     var activeProvider: String?
     var keyed: Set<String> = []
+    /// The tools (GitLab, Slack) whose extension is connected right now.
+    var toolsConnected: Set<String> = []
     /// False until the first-run setup has been finished or skipped.
     var onboarded = true
     var onboardingStep = 1
@@ -101,6 +103,7 @@ final class AppModel {
                 Task { @MainActor in await self?.refresh() }
             }
             await applySavedConnection()
+            await applySavedTools()
             await refresh()
         } catch {
             problem = "Could not start the core: \(error.localizedDescription)"
@@ -190,6 +193,109 @@ final class AppModel {
         modelName = nil
         struct Cleared: Decodable, Sendable { let model: String? }
         let _: Cleared? = try? await core?.call("connection.clear")
+    }
+
+    // MARK: - Tools
+
+    struct ToolAnswer: Decodable, Sendable {
+        var ok: Bool
+        var sentence: String
+    }
+
+    private struct ToolStatus: Decodable, Sendable { let connected: Bool }
+
+    /// "GitLab and Slack are connected." for the summary line.
+    var toolsSummary: String {
+        let names = Tool.all.filter { toolsConnected.contains($0.id) }.map(\.name)
+        let missing = Tool.all.filter { !toolsConnected.contains($0.id) }.map(\.name)
+        switch (names.isEmpty, missing.isEmpty) {
+        case (true, _): return "\(missing.joined(separator: " and ")) are not connected yet. Add them in Settings."
+        case (false, true): return "\(names.joined(separator: " and ")) are connected."
+        default: return "\(names.joined(separator: " and ")) connected. \(missing.joined(separator: " and ")) not yet."
+        }
+    }
+
+    private func toolParams(_ id: String, address: String, typedToken: String) -> [String: JSON] {
+        var params: [String: JSON] = ["address": .string(address)]
+        if let token = typedToken.isEmpty ? Settings.secret("tool_key:\(id)") : typedToken { params["token"] = .string(token) }
+        return params
+    }
+
+    /// The Test button. A typed token is tested as typed; otherwise the saved one is.
+    func testTool(_ id: String, address: String, typedToken: String) async -> ToolAnswer {
+        guard let core else { return ToolAnswer(ok: false, sentence: problem ?? "Vision's core is not running.") }
+        do {
+            return try await core.call("\(id).test", toolParams(id, address: address, typedToken: typedToken))
+        } catch {
+            return ToolAnswer(ok: false, sentence: error.localizedDescription)
+        }
+    }
+
+    /// Connects a tool. Nothing is saved until its extension has accepted the token. Returns why it failed, or nil.
+    func connectTool(_ id: String, address: String, typedToken: String) async -> String? {
+        guard let core else { return problem ?? "Vision's core is not running." }
+        do {
+            let status: ToolStatus = try await core.call("\(id).connect", toolParams(id, address: address, typedToken: typedToken))
+            guard status.connected else { return "It did not connect." }
+            Settings.set(address.isEmpty ? nil : address, for: "tools.\(id).address")
+            Settings.setFlag(true, for: "tools.\(id).connected")
+            toolsConnected.insert(id)
+            if !typedToken.isEmpty {
+                guard Settings.setSecret(typedToken, for: "tool_key:\(id)") else {
+                    return "The Keychain refused the token. It works until Vision quits; it was not saved."
+                }
+                Settings.set(String(typedToken.suffix(4)), for: "tools.\(id).keyTail")
+            }
+            await refresh()
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    /// Forgets a tool on this Mac: its token and address. Its extension stops reading.
+    func disconnectTool(_ id: String) async {
+        Settings.setSecret(nil, for: "tool_key:\(id)")
+        for key in ["address", "keyTail", "connected"] { Settings.set(nil, for: "tools.\(id).\(key)") }
+        toolsConnected.remove(id)
+        let _: ToolStatus? = try? await core?.call("\(id).disconnect")
+        await refresh()
+    }
+
+    /// Hands each connected tool its saved token again. The extensions keep tokens in memory only.
+    private func applySavedTools() async {
+        guard let core else { return }
+        for tool in Tool.all where Settings.flag("tools.\(tool.id).connected") {
+            guard let token = Settings.secret("tool_key:\(tool.id)") else { continue }
+            do {
+                let status: ToolStatus = try await core.call("\(tool.id).connect", ["address": .string(tool.address), "token": .string(token)])
+                if status.connected { toolsConnected.insert(tool.id) }
+            } catch {
+                problem = "\(tool.name) could not be reconnected: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// Binds what was typed or pasted. With the tool connected, its extension turns a link into the ref it follows and
+    /// checks it exists; without it, the text is bound as written and nothing follows it yet.
+    func bindTyped(_ id: String, kind: BindingKind, text: String, label: String) async {
+        let typed = text.trimmingCharacters(in: .whitespaces)
+        guard !typed.isEmpty, let core else { return }
+        taskProblem = nil
+        guard toolsConnected.contains(kind.rawValue) else {
+            await bind(id, kind: kind, ref: typed, label: label)
+            return
+        }
+        struct Resolved: Decodable, Sendable {
+            let ref: String
+            let label: String
+        }
+        do {
+            let resolved: Resolved = try await core.call("\(kind.rawValue).resolve", ["text": .string(typed)])
+            await bind(id, kind: kind, ref: resolved.ref, label: resolved.label)
+        } catch {
+            taskProblem = error.localizedDescription
+        }
     }
 
     func finishOnboarding() {

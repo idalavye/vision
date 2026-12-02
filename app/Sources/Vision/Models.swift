@@ -27,6 +27,11 @@ struct Binding: Codable, Hashable, Sendable {
     var kind: BindingKind
     var ref: String
     var label: String
+
+    /// A Slack thread's ref is a channel id and a timestamp. Its label names it; the ref means nothing to a reader.
+    var isOpaque: Bool { kind == .slack && ref.wholeMatch(of: /[A-Z0-9]{6,}:\d{10}\.\d{6}/) != nil }
+    /// What to show for the thing bound.
+    var name: String { isOpaque && !label.isEmpty ? label : ref }
 }
 
 struct FlowEvent: Codable, Identifiable, Hashable, Sendable {
