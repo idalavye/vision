@@ -1,0 +1,91 @@
+# Vision'ı yayınlama
+
+Yeni bir Vision sürümünün sen hiçbir şey derlemeden Mac'ine nasıl ulaştığı ve bunu mümkün kılan bir defalık kurulum. Süreç Puddle Desktop'ınkiyle aynı mantıkta; farkları bölüm 8'de.
+
+Ekrandaki düğme ve menü adları İngilizce yazıldı; Mac'in ya da GitHub'ın Türkçeyse çevrilmiş karşılıklarını görürsün.
+
+## 1. Ne elde ediyorsun
+
+`vX.Y.Z` adlı bir etiket push edersin. GitHub, Vision'ı kendi Mac'inde derler, Apple sertifikanla imzalar ve notarize eder, sonucu denetler ve bu depoda (`idalavye/vision`) `vX.Y.Z` release'i olarak yayınlar. Release'te üç dosya olur:
+
+| Dosya | Ne için |
+| --- | --- |
+| `Vision-X.Y.Z-arm64.dmg` | Kurulum: aç, Vision'ı Applications'a sürükle. |
+| `Vision-X.Y.Z-arm64.zip` | Aynı uygulama, zip olarak. |
+| `SHA256SUMS.txt` | İkisinin sağlama toplamları. |
+
+`Vision.app` kendi içinde her şeyi taşır: Swift uygulaması, çekirdek (`core`) ve onu çalıştıran Node. Kurduğun Mac'te Node kurulu olması gerekmez. Hiçbir Mac'inde sertifika durmaz; imzalayan tek yer GitHub'dır.
+
+## 2. Bir defalık Apple kurulumu
+
+Puddle Desktop için bunu zaten yaptıysan yeniden yapma: Developer ID Application sertifikası uygulamaya değil hesabına aittir, aynı `.p12` Vision'ı da imzalar. Elindeki beş değeri bölüm 3'te bu depoya da ekle, yeter.
+
+İlk kez yapıyorsan (adım 1 için Apple Developer üyeliğinde Account Holder rolü gerekir):
+
+1. **Developer ID Application sertifikasını oluştur.**
+   1. **Keychain Access** → **Keychain Access** menüsü → **Certificate Assistant** → **Request a Certificate From a Certificate Authority…**. E-postanı gir, "CA Email Address" alanını boş bırak, **Saved to disk**'i seç ve `.certSigningRequest` dosyasını kaydet.
+   2. developer.apple.com → **Account** → **Certificates, Identifiers & Profiles** → **Certificates** → **+** → **Developer ID Application** (G2 Sub-CA) → istek dosyasını yükle → **Download**.
+   3. İnen `.cer` dosyasına çift tıkla; login anahtar zincirine kurulur.
+   4. Keychain Access'te **My Certificates** → **Developer ID Application: …** satırına sağ tıkla → **Export…** → biçim **Personal Information Exchange (.p12)** → güçlü bir parolayla kaydet. Bu parola `CSC_KEY_PASSWORD`'dür.
+   5. Terminal'de dosyayı metne çevirip kopyala: `base64 -i /dosya/yolu/Certificates.p12 | pbcopy`. Kopyalanan metin `CSC_LINK`'tir. Komut hata verirse ya da pano boş kalırsa secret'ı yapıştırma, önce yolu düzelt.
+   6. `.p12` dosyasını ve parolasını parola yöneticine koy, sonra sertifikayı anahtar zincirinden ve `.p12`'yi diskten sil. `security find-identity -v -p codesigning` komutu `0 valid identities found` demeli.
+2. **Uygulamaya özel parola oluştur.** account.apple.com → **Sign-In and Security** → **App-Specific Passwords** → **+** → adını "Vision notarization" koy. Bu `APPLE_APP_SPECIFIC_PASSWORD`'dür. `APPLE_ID` giriş yaptığın Apple hesabının e-postasıdır.
+3. **Team ID'ni bul.** developer.apple.com → **Account** → **Membership details** → **Team ID** (10 karakter). Bu `APPLE_TEAM_ID`'dir.
+
+## 3. Bir defalık GitHub kurulumu
+
+`idalavye/vision` → **Settings** → **Secrets and variables** → **Actions** → **New repository secret**, her satır için bir kez:
+
+| Secret adı | Değer |
+| --- | --- |
+| `CSC_LINK` | `.p12` dosyasının base64 metni |
+| `CSC_KEY_PASSWORD` | `.p12` parolası |
+| `APPLE_ID` | Apple hesabının e-postası |
+| `APPLE_APP_SPECIFIC_PASSWORD` | uygulamaya özel parola |
+| `APPLE_TEAM_ID` | 10 karakterlik Team ID |
+
+İş akışı (`.github/workflows/release.yml`) tam olarak bu beşini kullanır. Biri eksikse koşu ilk adımında durur ve eksik olanın adını söyler. Release'i yayınlamak için ayrı bir token gerekmez: depo açık olduğu için iş akışı kendi `GITHUB_TOKEN`'ıyla bu depoya yayınlar.
+
+## 4. Sürüm çıkarma
+
+Tek bir sürüm numarası var; uygulamayı ve çekirdeği birlikte kapsar ve `core/package.json` içinde durur.
+
+1. Karar: `node scripts/bump-version.mjs --check`. Son `v*` etiketinden beri `app/` ya da `core/` altında (belgeler ve testler hariç) bir şey değişmediyse "no release" der. İlk sürümde numarayı değiştirmez, `core/package.json`'daki sürümü yayınlar.
+2. Yükselt: `node scripts/bump-version.mjs` (patch). Daha büyük adım için `--minor` ya da `--major`.
+3. Commit et ve etiketle: `git commit -am "chore: bump version to X.Y.Z"`, sonra `git tag vX.Y.Z`.
+4. Önce dalı push et: `git push origin main`. Sonra etiketi **tek başına** push et: `git push origin vX.Y.Z`. **Etiketin push'u sürümün kendisidir.** (Puddle'da dal ile etiketi tek komutta push etmek koşuyu başlatmamıştı; o yüzden ikiye böl.)
+5. Koşuyu **Actions** sekmesinden izle. Sırası: koruma (etiket ve secret'lar) → betik testleri ve çekirdeğin smoke testi → sertifikayı geçici anahtar zincirine alma → paketleme, imza, notarization, staple → denetim → yayın. İmza, notarization ve staple denetimleri geçmeden hiçbir şey yayınlanmaz.
+
+Koşu bir dakika içinde görünmezse uzak etiketi silip yeniden push et: `git push origin :refs/tags/vX.Y.Z`, sonra `git push origin vX.Y.Z`.
+
+## 5. Her Mac'te ilk kurulum
+
+1. Releases sayfasından `Vision-X.Y.Z-arm64.dmg` dosyasını indir, aç ve **Vision**'ı **Applications**'a sürükle.
+2. Vision'ı Applications'tan aç. Notarize edilmiş sürümde Gatekeeper uyarısı çıkmaz.
+3. AI anahtarını ilk kaydettiğinde ya da okuduğunda macOS Keychain için sorarsa **Always Allow**'u seç. Sonraki sürümler aynı imzayı taşıdığı için yeniden sormaz.
+4. Verilerin `~/.vision` klasöründedir ve sürümler arasında yerinde kalır.
+
+Yeni sürüm çıktığında aynı adımlarla üzerine kurarsın; Vision kendini güncellemez (bölüm 8).
+
+## 6. Paketi kendi Mac'inde denemek
+
+```bash
+app/scripts/package.sh
+```
+
+Sertifika olmadan, ad-hoc imzayla aynı paketi üretir ve dosyaların durduğu klasörü yazar (`app/.build/release-out`). Paketlemeyi denemek içindir: bu kopya yalnızca derlendiği Mac'te sorunsuz açılır, başkasına verilmez.
+
+Uygulama ikonu `app/Resources/AppIcon.icns` dosyasıdır ve uygulamanın kendi çizdiği işaretten üretilir. Çizimi değiştirirsen `app/scripts/make-icon.sh` ile yeniden üret ve commit et.
+
+## 7. Sorun giderme
+
+- **Koruma adımı başarısız:** ya etiket `core/package.json` sürümüyle uyuşmuyor ya da bir secret eksik; hangisi olduğunu adıyla yazar.
+- **Notarization reddedildi:** koşu kaydında Apple'ın günlüğü yazılır. Neredeyse her zaman yanlış uygulamaya özel parola ya da Team ID'dir; imzasız kalmış bir ikili dosya da olabilir (günlük yolunu söyler).
+- **Başarısız koşu:** hiçbir şey yayınlanmamıştır. Nedeni düzelt, etiketi sil (`git tag -d vX.Y.Z && git push origin :refs/tags/vX.Y.Z`), yeniden etiketle ve etiketi tek başına push et. Yarıda kalmış bir taslak release, releases sayfasından elle silinir.
+
+## 8. Puddle Desktop'tan farkları
+
+- **Aynı depoda yayınlanır.** Puddle'ın kaynağı özel olduğu için ayrı bir açık depoya yayınlıyordu; Vision'ın deposu açık, ayrı depo ve `RELEASES_TOKEN` yok.
+- **Otomatik güncelleme yok.** Puddle kurulu kopyaları kendisi günceller; Vision'da henüz bu yok, yeni sürümü releases sayfasından indirirsin.
+- **electron-builder yok.** İmza ve notarization doğrudan `codesign` ve `notarytool` ile `app/scripts/package.sh` içinde yapılır.
+- **Uygulama kimliği `com.idalavye.vision`.** İlk sürümden sonra değiştirme: Keychain izinleri ve macOS'un uygulamayı tanıması buna bağlıdır. Değiştireceksen ilk sürümden önce `app/scripts/package.sh` içinde değiştir.

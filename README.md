@@ -1,0 +1,85 @@
+# Vision
+
+A desktop assistant for one engineer. A **task** is the core item: it has a unique id (`T-14`) and binds a Jira issue,
+GitLab merge requests, Slack threads and coding-agent sessions. Events on anything bound flow into the task.
+
+Design: [mockups](https://claude.ai/artifact/JwjMhqMhm1QxwX6gGuLeTy) ·
+[clickable prototype](https://claude.ai/artifact/UXRsmmfXdnVeZRcRFTPd32)
+
+## Layout
+
+- `core/` — the background process, in TypeScript on Node 22.19+. A small **kernel** (tasks, bindings and events in
+  SQLite, the JSON-RPC channel to the app, a webhook listener on this computer) and the **extensions** that run on it:
+  the session readers, the chat assistant on [Pi Durable](https://www.npmjs.com/package/@earendil-works/pi-durable),
+  custom webhooks, and your own.
+- `app/` — the macOS app, in Swift and SwiftUI. Starts the core as a child process and draws the window and the notch.
+
+Docs: [the kernel](docs/kernel.md) · [writing an extension](docs/extensions.md) · [contributing](CONTRIBUTING.md) · [releasing](RELEASING.md)
+
+## Run
+
+```bash
+cd core && npm install && npm run build && npm run smoke
+```
+
+```bash
+cd app && open "$(./scripts/bundle.sh)"
+```
+
+`swift run` in `app/` also works, without a bundle.
+
+A release is one pushed tag: GitHub builds, signs, notarizes and publishes `Vision.app` with the core and a Node
+runtime inside it. See [RELEASING.md](RELEASING.md). `app/scripts/package.sh` builds the same bundle on your Mac.
+
+## AI connection
+
+Vision talks to Anthropic with an API key, or to any OpenAI-compatible service: a company gateway (https, or http on
+this computer) or a local server such as Ollama or LM Studio. Add one in onboarding or in Settings (the gear in the
+title bar): the key or the address, then Test loads the service's model list. The key is kept in the macOS Keychain
+and handed to the core in memory.
+
+## Extensions
+
+Drop a file into `~/.vision/extensions/` and restart Vision:
+
+```ts
+import type { VisionAPI } from "vision-core/api";
+
+export default function (vision: VisionAPI) {
+	vision.registerWebhook("ping", () => {
+		vision.deliver({ kind: "gitlab", ref: "!482" }, { kind: "Ping", who: "Me", text: "It works." });
+	});
+}
+```
+
+An extension runs inside the core with your permissions. See [docs/extensions.md](docs/extensions.md).
+
+## Where Vision keeps things
+
+Everything is in one folder in your home directory, the way pi keeps `~/.pi`:
+
+```
+~/.vision/
+  config.json                  settings: the AI connection in use, onboarding, the notch (no keys)
+  vision.sqlite                tasks, bindings, events
+  extensions/                  your extensions
+  extension-data/
+    assistant/durable.sqlite   the assistant's chat sessions (Pi Durable)
+    webhooks/token             the custom webhook token
+```
+
+Keys are the one thing that is not there: they stay in the macOS Keychain.
+
+## Configuration
+
+| Variable | Meaning |
+|---|---|
+| `VISION_DATA_DIR` | Vision's folder: settings, tasks, chat sessions, extensions. Default: `~/.vision`. |
+| `VISION_HOOKS_PORT` | The webhook listener's port on `127.0.0.1`. Default `4747`; `0` takes any free port. |
+| `VISION_NODE`, `VISION_CORE` | Paths to `node` and `core/dist/main.js`, when the app cannot find them itself. |
+
+## Sessions
+
+Vision reads `~/.pi/agent/sessions`. A session binds to a task by its name (`pi --name`, or `/name` inside pi): an issue
+key (`PAY-1287`), `review` plus a key, or `qa` plus a key. Its state (working, needs input, idle) is a guess from the
+last entry in the file and how long ago it was written.

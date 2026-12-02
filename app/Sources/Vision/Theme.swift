@@ -1,0 +1,292 @@
+import AppKit
+import SwiftUI
+
+/// Puddle's tokens, light and dark. Values are copied from the design system's tokens.json.
+enum P {
+    static let bg = dynamic(0xF0F7FB, 0x0B1929)
+    static let bgSecondary = dynamic(0xE3EEF5, 0x112840)
+    static let bgHover = dynamic(0xD6E6F0, 0x173654)
+    static let text = dynamic(0x0A2540, 0xE0F2FE)
+    static let textSecondary = dynamic(0x4A7A96, 0x7DD3FC)
+    static let border = dynamic(0xC2D9E8, 0x1E4560)
+    static let primary = dynamic(0x0369A1, 0x38BDF8)
+    static let primaryLight = dynamic(0x0369A1, 0x38BDF8, lightAlpha: 0.08, darkAlpha: 0.10)
+    static let onPrimary = dynamic(0xFFFFFF, 0x0B1929)
+    static let caution = dynamic(0xB7791F, 0xFBBF24)
+    static let cautionLight = dynamic(0xB7791F, 0xFBBF24, lightAlpha: 0.12, darkAlpha: 0.14)
+    static let success = dynamic(0x2DA563, 0x58D391)
+    /// Puddle's glass fill and border: the translucent surface over a 16-point blur.
+    static let glass = dynamic(0xE0F2FE, 0x0B1929, lightAlpha: 0.55, darkAlpha: 0.65)
+    static let glassBorder = dynamic(0x93C5E1, 0x1E4560, lightAlpha: 0.35, darkAlpha: 0.5)
+
+    enum Radius {
+        static let xs: CGFloat = 4
+        static let sm: CGFloat = 6
+        static let md: CGFloat = 8
+        static let base: CGFloat = 10
+        static let xl: CGFloat = 16
+    }
+
+    private static func dynamic(_ light: UInt32, _ dark: UInt32, lightAlpha: Double = 1, darkAlpha: Double = 1) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let hex = isDark ? dark : light
+            return NSColor(
+                srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
+                green: CGFloat((hex >> 8) & 0xFF) / 255,
+                blue: CGFloat(hex & 0xFF) / 255,
+                alpha: isDark ? darkAlpha : lightAlpha
+            )
+        })
+    }
+}
+
+extension Font {
+    static let vMono = Font.system(size: 11, weight: .semibold, design: .monospaced)
+    static let vMeta = Font.system(size: 12)
+    static let vBody = Font.system(size: 13)
+    static let vRowTitle = Font.system(size: 13, weight: .semibold)
+    static let vHeading = Font.system(size: 22, weight: .semibold)
+    static let vDisplay = Font.system(size: 28, weight: .bold)
+}
+
+/// A task id, issue key or merge request reference, set in mono on the primary tint.
+struct IDChip: View {
+    let text: String
+    var body: some View {
+        Text(text)
+            .font(.vMono)
+            .foregroundStyle(P.text)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(P.primaryLight, in: RoundedRectangle(cornerRadius: P.Radius.xs))
+            .fixedSize()
+    }
+}
+
+/// The Vision mark: a ring around a dot.
+struct Mark: View {
+    var size: CGFloat = 16
+    var body: some View {
+        ZStack {
+            Circle().strokeBorder(P.primary, lineWidth: size * 0.094)
+            Circle().fill(P.primary).frame(width: size * 0.3, height: size * 0.3)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+struct ActionButtonStyle: ButtonStyle {
+    var primary = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(primary ? P.onPrimary : P.text)
+            .padding(.horizontal, 14)
+            .frame(height: 30)
+            .background(primary ? P.primary : P.bgSecondary, in: RoundedRectangle(cornerRadius: P.Radius.sm))
+            .overlay(RoundedRectangle(cornerRadius: P.Radius.sm).strokeBorder(primary ? .clear : P.border))
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+struct QuietButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(P.primary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(configuration.isPressed ? P.primaryLight : .clear, in: RoundedRectangle(cornerRadius: P.Radius.sm))
+            .contentShape(Rectangle())
+    }
+}
+
+/// Lays children out left to right and wraps to a new line when the row is full.
+struct WrapLayout: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(subviews, width: proposal.width ?? .infinity)
+        return CGSize(width: proposal.width ?? rows.width, height: rows.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (index, point) in arrange(subviews, width: bounds.width).points.enumerated() {
+            subviews[index].place(at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y), proposal: .unspecified)
+        }
+    }
+
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> (points: [CGPoint], width: CGFloat, height: CGFloat) {
+        var points: [CGPoint] = []
+        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, widest: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > width {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            points.append(CGPoint(x: x, y: y))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+            widest = max(widest, x - spacing)
+        }
+        return (points, widest, y + rowHeight)
+    }
+}
+
+/// The source glyphs from the mockups: 16-unit line icons with a 1.5 stroke and round caps.
+struct GlyphShape: Shape {
+    let kind: String
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        func circle(_ x: CGFloat, _ y: CGFloat, _ radius: CGFloat) {
+            path.addEllipse(in: CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2))
+        }
+        func line(_ points: [(CGFloat, CGFloat)]) {
+            guard let first = points.first else { return }
+            path.move(to: CGPoint(x: first.0, y: first.1))
+            for point in points.dropFirst() { path.addLine(to: CGPoint(x: point.0, y: point.1)) }
+        }
+        switch kind {
+        case "jira":
+            path.addRoundedRect(in: CGRect(x: 2.75, y: 2.75, width: 10.5, height: 10.5), cornerSize: CGSize(width: 2, height: 2))
+            line([(5.5, 8.2), (7.3, 10), (10.5, 6.4)])
+        case "gitlab":
+            circle(4.5, 4, 1.75)
+            circle(4.5, 12, 1.75)
+            circle(11.5, 12, 1.75)
+            line([(4.5, 5.75), (4.5, 10.25)])
+            path.move(to: CGPoint(x: 4.5, y: 5.75))
+            path.addCurve(to: CGPoint(x: 9.75, y: 10.25), control1: CGPoint(x: 4.5, y: 8.95), control2: CGPoint(x: 6.8, y: 10.25))
+        case "slack":
+            line([(6.25, 2.75), (5.25, 13.25)])
+            line([(10.75, 2.75), (9.75, 13.25)])
+            line([(2.75, 6), (13.25, 6)])
+            line([(2.75, 10), (13.25, 10)])
+        case "session":
+            line([(3, 4.75), (6, 8), (3, 11.25)])
+            line([(8.25, 11.5), (13, 11.5)])
+        case "you":
+            circle(8, 5.5, 2.5)
+            path.move(to: CGPoint(x: 3, y: 13))
+            path.addCurve(to: CGPoint(x: 8, y: 9.5), control1: CGPoint(x: 3.6, y: 10.6), control2: CGPoint(x: 5.6, y: 9.5))
+            path.addCurve(to: CGPoint(x: 13, y: 13), control1: CGPoint(x: 10.4, y: 9.5), control2: CGPoint(x: 12.4, y: 10.6))
+        default: // A source an extension brought: two joined nodes.
+            circle(4.5, 11.5, 1.75)
+            circle(11.5, 4.5, 1.75)
+            line([(5.75, 10.25), (10.25, 5.75)])
+        }
+        return path.applying(CGAffineTransform(scaleX: rect.width / 16, y: rect.height / 16))
+    }
+}
+
+struct Glyph: View {
+    let kind: String
+    var size: CGFloat = 16
+
+    private var label: String {
+        switch kind {
+        case "jira": "Jira"
+        case "gitlab": "GitLab"
+        case "slack": "Slack"
+        case "session": "Session"
+        case "vision": "Vision"
+        case "you": "You"
+        default: kind.capitalized
+        }
+    }
+
+    var body: some View {
+        Group {
+            if kind == "vision" {
+                Mark(size: size)
+            } else {
+                GlyphShape(kind: kind)
+                    .stroke(style: StrokeStyle(lineWidth: 1.5 * size / 16, lineCap: .round, lineJoin: .round))
+                    .frame(width: size, height: size)
+            }
+        }
+        .accessibilityLabel(label)
+    }
+}
+
+enum Rich {
+    /// Sets task ids, issue keys and merge request references in mono on the primary tint, as the mockups do.
+    static func text(_ string: String, size: CGFloat = 14) -> AttributedString {
+        var output = AttributedString(string)
+        for match in string.matches(of: /[A-Z][A-Z0-9]*-\d+|!\d+/) {
+            guard let range = Range(match.range, in: output) else { continue }
+            output[range].font = .system(size: size - 2, weight: .semibold, design: .monospaced)
+            output[range].backgroundColor = P.primaryLight
+        }
+        return output
+    }
+
+    static func count(_ number: Int) -> String {
+        let words = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"]
+        return number < words.count ? words[number] : String(number)
+    }
+}
+
+/// Slow rings spreading like water from a point. Driven by the clock, so two copies drawn in different places
+/// (one crisp under the page, one blurred under the title bar) stay in step.
+struct WaterRings: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var lineWidth: CGFloat = 1
+    static let reach: CGFloat = 260
+
+    var body: some View {
+        if !reduceMotion {
+            TimelineView(.animation) { timeline in
+                let time = timeline.date.timeIntervalSinceReferenceDate
+                ZStack {
+                    ForEach(0..<4, id: \.self) { index in
+                        let progress = (time / 8 + Double(index) / 4).truncatingRemainder(dividingBy: 1)
+                        let diameter = 40 + (Self.reach - 40) * progress
+                        Circle()
+                            .strokeBorder(P.primary, lineWidth: lineWidth)
+                            .frame(width: diameter, height: diameter)
+                            .opacity(0.25 * (1 - progress))
+                    }
+                }
+                .frame(width: Self.reach, height: Self.reach)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+/// The home mark: a dot inside two rings, with water rings spreading from it.
+struct Orb: View {
+    var body: some View {
+        ZStack {
+            Circle().strokeBorder(P.primary.opacity(0.2), lineWidth: 1.5).frame(width: 40, height: 40)
+            Circle().strokeBorder(P.primary.opacity(0.5), lineWidth: 1.5).frame(width: 26, height: 26)
+            Circle().fill(P.primary).frame(width: 10, height: 10)
+        }
+        .frame(width: 40, height: 40)
+        .overlay { WaterRings().fixedSize() }
+        .accessibilityHidden(true)
+    }
+}
+
+/// Stacks rows with a hairline between them.
+struct Rows<Item: Identifiable, Row: View>: View {
+    let items: [Item]
+    @ViewBuilder let row: (Item) -> Row
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                if index > 0 { Rectangle().fill(P.border).frame(height: 1) }
+                row(item)
+            }
+        }
+    }
+}

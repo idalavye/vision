@@ -1,0 +1,305 @@
+import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { basename, extname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import type { AgentSession, EventOptions, Extension, NewEvent, SessionProvider, Source, VisionAPI, VisionEvents } from "../api.js";
+import { HookServer } from "./hooks.js";
+import { RpcError, RpcServer, str } from "./rpc.js";
+import { Store, type Task, type TaskState } from "./store.js";
+
+const STATES: TaskState[] = ["waiting", "later", "done"];
+const NAME = /^[a-z][a-z0-9-]*$/;
+
+export interface ExtensionInfo {
+	id: string;
+	/** "built-in", or the file it was loaded from. */
+	origin: string;
+	/** Why it did not load, when it did not. */
+	error: string | null;
+	methods: string[];
+	webhooks: string[];
+	sources: string[];
+}
+
+type Listener = (payload: never) => void | Promise<void>;
+
+/**
+ * The kernel: tasks, bindings and events in SQLite, the JSON-RPC channel to the app, the webhook listener, and the
+ * extension host. It knows nothing about any one service; extensions bring those.
+ */
+export class Kernel {
+	readonly store: Store;
+	readonly rpc = new RpcServer();
+	private readonly hooks: HookServer;
+	private readonly methods = new Map<string, string>();
+	private readonly sources: Source[] = [];
+	private readonly providers: SessionProvider[] = [];
+	private readonly listeners = new Map<string, Listener[]>();
+	private readonly extensions: ExtensionInfo[] = [];
+
+	constructor(readonly dataDir: string) {
+		mkdirSync(dataDir, { recursive: true });
+		this.store = new Store(join(dataDir, "vision.sqlite"));
+		this.hooks = new HookServer((...args) => this.log(...args));
+		this.registerOwn();
+	}
+
+	log(...args: unknown[]): void {
+		console.error("[vision-core]", ...args);
+	}
+
+	// --- What extensions and the kernel's own methods share ---
+
+	private method(owner: string, name: string, handler: (params: Record<string, unknown>) => unknown): void {
+		const taken = this.methods.get(name);
+		if (taken) throw new Error(`The method "${name}" is already registered by ${taken}.`);
+		this.methods.set(name, owner);
+		this.rpc.on(name, handler);
+	}
+
+	private async emit<K extends keyof VisionEvents>(event: K, payload: VisionEvents[K]): Promise<void> {
+		for (const listener of this.listeners.get(event) ?? []) {
+			try {
+				await (listener as (payload: VisionEvents[K]) => void | Promise<void>)(payload);
+			} catch (error) {
+				this.log(`a "${event}" listener failed:`, error);
+			}
+		}
+	}
+
+	private changed(id: string | null): void {
+		this.rpc.notify("tasks.changed", { id });
+		void this.emit("task.changed", { id });
+	}
+
+	private addEvent(id: string, event: NewEvent, source: string, options: EventOptions = {}): Task | undefined {
+		const before = this.store.getTask(id);
+		if (!before) return undefined;
+		const task = this.store.addEvent(id, { ...event, source: event.source ?? source }, options.wake === true) as Task;
+		const written = task.flow[task.flow.length - 1];
+		this.rpc.notify("tasks.changed", { id });
+		if (written) void this.emit("task.event", { task, event: written, woke: before.state !== "waiting" && task.state === "waiting" });
+		return task;
+	}
+
+	/** Every session, with the task it belongs to: the one that binds it by name, or else the one that binds its issue. */
+	private sessions(): (AgentSession & { taskId: string | null })[] {
+		const all = this.providers.flatMap((provider) => {
+			try {
+				return provider.list();
+			} catch (error) {
+				this.log(`reading ${provider.id} sessions failed:`, error);
+				return [];
+			}
+		});
+		return all.map((session) => {
+			const byName = session.name ? this.store.tasksBoundTo("session", session.name) : [];
+			const byIssue = session.issue ? this.store.tasksBoundTo("jira", session.issue) : [];
+			return { ...session, taskId: byName[0] ?? byIssue[0] ?? null };
+		});
+	}
+
+	// --- The kernel's own RPC methods ---
+
+	private registerOwn(): void {
+		const { store } = this;
+		const oneOf = <T extends string>(params: Record<string, unknown>, key: string, allowed: readonly T[]): T => {
+			const value = str(params, key) as T;
+			if (!allowed.includes(value)) throw new RpcError(-32602, `"${key}" must be one of: ${allowed.join(", ")}`);
+			return value;
+		};
+		const kind = (params: Record<string, unknown>, key: string): string => {
+			const value = str(params, key);
+			if (!NAME.test(value)) throw new RpcError(-32602, `"${key}" must be lower-case letters, digits and dashes`);
+			return value;
+		};
+		const found = <T>(value: T | undefined, id: string): T => {
+			if (value === undefined) throw new RpcError(-32004, `No task ${id}`);
+			return value;
+		};
+		const own = (name: string, handler: (params: Record<string, unknown>) => unknown) => this.method("the kernel", name, handler);
+
+		own("ping", () => ({ ok: true, dataDir: this.dataDir }));
+		own("extensions.list", () => this.extensions);
+		own("sources.list", () =>
+			this.sources.map((source) => {
+				try {
+					return { id: source.id, label: source.label, ...source.status() };
+				} catch (error) {
+					return { id: source.id, label: source.label, on: false, detail: error instanceof Error ? error.message : String(error) };
+				}
+			}),
+		);
+		own("tasks.list", () => store.listTasks());
+		own("tasks.get", (p) => found(store.getTask(str(p, "id")), str(p, "id")));
+		own("tasks.create", (p) => {
+			const task = store.createTask(str(p, "title"), p.state === undefined ? "later" : oneOf(p, "state", STATES));
+			store.addEvent(task.id, {
+				kind: "Created",
+				source: "vision",
+				who: "Vision",
+				text: "Task created. Bind an issue, a merge request, a session or a Slack thread and its events will flow in here.",
+			});
+			this.changed(task.id);
+			return store.getTask(task.id);
+		});
+		own("tasks.setState", (p) => {
+			const task = found(store.setState(str(p, "id"), oneOf(p, "state", STATES)), str(p, "id"));
+			this.changed(task.id);
+			return task;
+		});
+		own("tasks.bind", (p) => {
+			const task = found(store.bind(str(p, "id"), { kind: kind(p, "kind"), ref: str(p, "ref"), label: typeof p.label === "string" ? p.label : "" }), str(p, "id"));
+			this.changed(task.id);
+			return task;
+		});
+		own("tasks.unbind", (p) => {
+			const task = found(store.unbind(str(p, "id"), kind(p, "kind"), str(p, "ref")), str(p, "id"));
+			this.changed(task.id);
+			return task;
+		});
+		own("tasks.addEvent", (p) =>
+			found(
+				this.addEvent(
+					str(p, "id"),
+					{ kind: str(p, "kind"), who: str(p, "who"), text: str(p, "text"), note: typeof p.note === "string" ? p.note : null },
+					kind(p, "source"),
+					{ wake: p.wake === true },
+				),
+				str(p, "id"),
+			),
+		);
+		own("events.recent", (p) => store.recentEvents(typeof p.limit === "number" ? p.limit : 20));
+		own("sessions.list", () => this.sessions());
+	}
+
+	// --- Extensions ---
+
+	private api(info: ExtensionInfo): VisionAPI {
+		const { store } = this;
+		const kernel = this;
+		const dataDir = join(this.dataDir, "extension-data", info.id);
+		return {
+			id: info.id,
+			get dataDir() {
+				mkdirSync(dataDir, { recursive: true });
+				return dataDir;
+			},
+			log: (...args) => this.log(`[${info.id}]`, ...args),
+			tasks: {
+				list: () => store.listTasks(),
+				get: (id) => store.getTask(id),
+				create: (title, state) => {
+					const task = store.createTask(title, state);
+					kernel.changed(task.id);
+					return task;
+				},
+				setState: (id, state) => {
+					const task = store.setState(id, state);
+					if (task) kernel.changed(id);
+					return task;
+				},
+				bind: (id, binding) => {
+					const task = store.bind(id, binding);
+					if (task) kernel.changed(id);
+					return task;
+				},
+				unbind: (id, kind, ref) => {
+					const task = store.unbind(id, kind, ref);
+					if (task) kernel.changed(id);
+					return task;
+				},
+				boundTo: (kind, ref) => store.tasksBoundTo(kind, ref),
+				addEvent: (id, event, options) => kernel.addEvent(id, event, info.id, options),
+			},
+			deliver: (target, event, options) => {
+				const ids = store.tasksBoundTo(target.kind, target.ref);
+				for (const id of ids) kernel.addEvent(id, event, target.kind, options);
+				return ids;
+			},
+			on: (event, handler) => {
+				this.listeners.set(event, [...(this.listeners.get(event) ?? []), handler as Listener]);
+			},
+			registerSource: (source) => {
+				this.sources.push(source);
+				info.sources.push(source.id);
+			},
+			registerSessions: (provider) => {
+				this.providers.push(provider);
+			},
+			registerMethod: (name, handler) => {
+				this.method(info.id, name, handler);
+				info.methods.push(name);
+			},
+			registerWebhook: (name, handler) => {
+				if (!NAME.test(name)) throw new Error(`A webhook name must be lower-case letters, digits and dashes; got "${name}".`);
+				const path = `/hooks/${info.id}/${name}`;
+				this.hooks.add(path, handler);
+				info.webhooks.push(path);
+				return this.hooks.base + path;
+			},
+			notify: (method, params) => this.rpc.notify(method, params),
+		};
+	}
+
+	/** Runs one extension. A failure is recorded and logged; it never stops the core or the other extensions. */
+	async load(id: string, extension: Extension, origin = "built-in"): Promise<void> {
+		const info: ExtensionInfo = { id, origin, error: null, methods: [], webhooks: [], sources: [] };
+		this.extensions.push(info);
+		try {
+			if (!NAME.test(id)) throw new Error("An extension's name must be lower-case letters, digits and dashes.");
+			if (this.extensions.filter((other) => other.id === id).length > 1) throw new Error(`Another extension is already called "${id}".`);
+			await extension(this.api(info));
+		} catch (error) {
+			info.error = error instanceof Error ? error.message : String(error);
+			this.log(`extension ${id} did not load:`, info.error);
+		}
+	}
+
+	/** Loads the user's extensions: each `<name>.js|.mjs|.ts` file, or `<name>/index.js|.mjs|.ts`, in `folder`. */
+	async loadFolder(folder: string): Promise<void> {
+		if (!existsSync(folder)) return;
+		for (const entry of readdirSync(folder).sort()) {
+			if (entry.startsWith(".")) continue;
+			const path = join(folder, entry);
+			const file = statSync(path).isDirectory()
+				? ["index.js", "index.mjs", "index.ts"].map((name) => join(path, name)).find((candidate) => existsSync(candidate))
+				: [".js", ".mjs", ".ts"].includes(extname(entry))
+					? path
+					: undefined;
+			if (!file) continue;
+			const id = basename(entry, extname(entry));
+			try {
+				const module = (await import(pathToFileURL(file).href)) as { default?: unknown };
+				if (typeof module.default !== "function") throw new Error("It has no default export function.");
+				await this.load(id, module.default as Extension, file);
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				this.extensions.push({ id, origin: file, error: message, methods: [], webhooks: [], sources: [] });
+				this.log(`extension ${id} did not load:`, message);
+			}
+		}
+	}
+
+	/** Opens the webhook listener. Call before loading extensions, so each gets its full URL. */
+	async start(hooksPort: number): Promise<void> {
+		await this.hooks.start(hooksPort);
+	}
+
+	/** Serves the app until it closes stdin, then lets extensions close what they opened. */
+	async serve(): Promise<void> {
+		let last = "";
+		const poll = setInterval(() => {
+			const now = this.sessions();
+			const key = JSON.stringify(now.map((s) => [s.id, s.name, s.state, s.taskId, s.lastActivityAt]));
+			if (key !== last) {
+				last = key;
+				this.rpc.notify("sessions.changed", now);
+			}
+		}, 5_000);
+		await this.rpc.listen();
+		clearInterval(poll);
+		await this.emit("shutdown", undefined);
+		this.hooks.close();
+		this.store.close();
+	}
+}

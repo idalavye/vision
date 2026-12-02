@@ -1,0 +1,149 @@
+import AppKit
+import SwiftUI
+
+/// `Vision --snapshot <folder>` renders each screen to a PNG and quits. A development aid for comparing the app with
+/// the mockups; it draws into an offscreen window, so nothing is captured from the display.
+@MainActor
+enum Snapshotter {
+    static var folder: URL? {
+        let arguments = CommandLine.arguments
+        guard let flag = arguments.firstIndex(of: "--snapshot"), arguments.indices.contains(flag + 1) else { return nil }
+        return URL(fileURLWithPath: arguments[flag + 1])
+    }
+
+    /// Call before anything starts the core: a snapshot run gets its own throwaway data folder (it seeds sample tasks,
+    /// so never the real one), any free port for webhooks, and settings that stay in memory.
+    static func isolate() {
+        guard folder != nil || iconFolder != nil else { return }
+        Settings.ephemeral = true
+        setenv("VISION_DATA_DIR", scratch.path, 1)
+        setenv("VISION_HOOKS_PORT", "0", 1)
+    }
+
+    private static let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("vision-snapshot-\(UUID().uuidString)")
+
+    static func run(to folder: URL) async {
+        let model = AppModel.shared
+        await model.start()
+        if model.tasks.isEmpty { await model.loadSample() }
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let suffix = appearance == .aqua ? "light" : "dark"
+            let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 760), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            window.appearance = NSAppearance(named: appearance)
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            let host = NSHostingView(rootView: RootView().environment(model))
+            window.contentView = host
+
+            // First run: the four onboarding steps, then the app itself.
+            model.onboarded = false
+            for step in 1...4 {
+                model.onboardingStep = step
+                try? await Task.sleep(for: .milliseconds(1000))
+                write(host.superview ?? host, to: folder.appendingPathComponent("onboarding-\(step)-\(suffix).png"))
+            }
+            model.onboarded = true
+            model.route = .home
+
+            // Home giving way to a chat: frames through the glide, the message landing, and the placeholder.
+            if appearance == .aqua {
+                model.chat = []
+                try? await Task.sleep(for: .milliseconds(400))
+                Task { await model.send("What is a sane backoff for queue retries?") }
+                var elapsed = 0
+                for mark in [120, 260, 480, 800, 1500] {
+                    try? await Task.sleep(for: .milliseconds(mark - elapsed))
+                    elapsed = mark
+                    write(host.superview ?? host, to: folder.appendingPathComponent("glide-\(mark).png"))
+                }
+                model.route = .home
+            }
+
+            let firstWaiting = model.waiting.first?.id ?? model.tasks.first?.id
+            var screens: [(String, AppModel.Route)] = [("home", .home), ("tasks", .tasks), ("sessions", .sessions), ("watching", .watching), ("setup", .setup), ("chat", .chat)]
+            if let firstWaiting { screens.insert(("task", .task(firstWaiting)), at: 1) }
+            model.chat = [
+                ChatMessage(role: .user, text: "What is a sane backoff for queue retries?"),
+                ChatMessage(role: .assistant, text: "Exponential with jitter: start near one second, double on each attempt, cap around five minutes, and dead-letter after a fixed number of tries."),
+                ChatMessage(role: .user, text: "And for T-3?"),
+                ChatMessage(role: .assistant, text: "Thinking", pending: true),
+            ]
+            for (name, route) in screens {
+                if case .task(let id) = route { await model.open(id) } else { model.route = route }
+                try? await Task.sleep(for: .milliseconds(500))
+                // The frame view, so the traffic lights are in the picture.
+                write(host.superview ?? host, to: folder.appendingPathComponent("\(name)-\(suffix).png"))
+            }
+
+            // Home with the rail folded away.
+            model.route = .home
+            model.railCollapsed = true
+            try? await Task.sleep(for: .milliseconds(600))
+            write(host.superview ?? host, to: folder.appendingPathComponent("home-folded-\(suffix).png"))
+            model.railCollapsed = false
+
+            for open in [false, true] {
+                let panel = NSWindow(contentRect: CGRect(origin: .zero, size: NotchPanel.size), styleMask: [.borderless], backing: .buffered, defer: false)
+                panel.appearance = NSAppearance(named: appearance)
+                panel.backgroundColor = .windowBackgroundColor
+                let notch = NSHostingView(rootView: NotchView(startOpen: open).environment(model))
+                panel.contentView = notch
+                try? await Task.sleep(for: .milliseconds(700))
+                write(notch, to: folder.appendingPathComponent("notch-\(open ? "open" : "idle")-\(suffix).png"))
+            }
+        }
+        try? FileManager.default.removeItem(at: scratch)
+        NSApp.terminate(nil)
+    }
+
+    /// `Vision --icon <folder>` draws the app icon at every size macOS asks for, as an .iconset folder for `iconutil`.
+    static var iconFolder: URL? {
+        let arguments = CommandLine.arguments
+        guard let flag = arguments.firstIndex(of: "--icon"), arguments.indices.contains(flag + 1) else { return nil }
+        return URL(fileURLWithPath: arguments[flag + 1])
+    }
+
+    static func writeIcon(to folder: URL) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for (points, scale) in [(16, 1), (16, 2), (32, 1), (32, 2), (128, 1), (128, 2), (256, 1), (256, 2), (512, 1), (512, 2)] {
+            let pixels = CGFloat(points * scale)
+            let renderer = ImageRenderer(content: AppIconArt())
+            renderer.scale = pixels / AppIconArt.canvas
+            guard let image = renderer.cgImage else { continue }
+            let name = "icon_\(points)x\(points)\(scale == 2 ? "@2x" : "").png"
+            try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent(name))
+        }
+    }
+
+    private static func write(_ view: NSView, to file: URL) {
+        view.layoutSubtreeIfNeeded()
+        guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        try? bitmap.representation(using: .png, properties: [:])?.write(to: file)
+    }
+}
+
+/// The app icon: Vision's mark, a dot inside two rings, on a pale water tile. Fixed colours, since an icon does not
+/// follow the appearance.
+struct AppIconArt: View {
+    static let canvas: CGFloat = 1024
+    private let ink = Color(red: 0x03 / 255, green: 0x69 / 255, blue: 0xA1 / 255)
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 185, style: .continuous)
+                .fill(LinearGradient(
+                    colors: [Color(red: 0xF6 / 255, green: 0xFB / 255, blue: 0xFE / 255), Color(red: 0xD0 / 255, green: 0xE4 / 255, blue: 0xF0 / 255)],
+                    startPoint: .top, endPoint: .bottom
+                ))
+                .frame(width: 824, height: 824)
+                .shadow(color: .black.opacity(0.2), radius: 14, y: 10)
+            Circle().strokeBorder(ink.opacity(0.22), lineWidth: 28).frame(width: 520, height: 520)
+            Circle().strokeBorder(ink.opacity(0.55), lineWidth: 28).frame(width: 336, height: 336)
+            Circle().fill(ink).frame(width: 136, height: 136)
+        }
+        .frame(width: Self.canvas, height: Self.canvas)
+    }
+}

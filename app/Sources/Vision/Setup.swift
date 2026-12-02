@@ -1,0 +1,622 @@
+import SwiftUI
+
+// MARK: - The connection form
+
+/// What is being typed into the AI connection list. Shared by onboarding and Setup.
+@MainActor
+@Observable
+final class ConnectionForm {
+    /// The provider row that is open.
+    var open: String?
+    var address = ""
+    var key = ""
+    var replacing = false
+    var testing = false
+    var sentence: String?
+    var good = false
+    var models: [String] = []
+    var model = ""
+    var working = false
+    var problem: String?
+
+    init(open: String? = nil) { self.open = open }
+
+    /// The provider the Model field and the Use button act on: the open row, or else the one in use.
+    func subject(_ app: AppModel) -> AIProvider? {
+        (open ?? app.activeProvider).flatMap(AIProvider.named).flatMap { $0.available ? $0 : nil }
+    }
+
+    func load(_ provider: AIProvider?) {
+        address = provider?.address ?? ""
+        model = provider?.model ?? ""
+        key = ""
+        replacing = false
+        sentence = nil
+        good = false
+        models = []
+        problem = nil
+    }
+
+    func toggle(_ provider: AIProvider, _ app: AppModel) {
+        open = open == provider.id ? nil : provider.id
+        load(subject(app))
+    }
+
+    func ready(_ app: AppModel) -> Bool {
+        guard let provider = subject(app) else { return false }
+        let hasAddress = !provider.needsAddress || !address.trimmingCharacters(in: .whitespaces).isEmpty || !provider.defaultAddress.isEmpty
+        let hasKey = !provider.needsKey || !key.isEmpty || app.keyed.contains(provider.id)
+        return hasAddress && hasKey && !model.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    func changed(_ app: AppModel) -> Bool {
+        guard let provider = subject(app) else { return false }
+        return provider.id != app.activeProvider || address != provider.address || model != provider.model || !key.isEmpty
+    }
+
+    func test(_ app: AppModel) async {
+        guard let provider = subject(app) else { return }
+        testing = true
+        let result = await app.testConnection(provider: provider.id, address: address, typedKey: key)
+        testing = false
+        sentence = result.sentence
+        good = result.result == "works"
+        models = result.models
+        if good, !models.contains(model) { model = result.suggested ?? models.first ?? "" }
+    }
+
+    func use(_ app: AppModel) async -> Bool {
+        guard let provider = subject(app) else { return false }
+        working = true
+        problem = await app.useConnection(provider: provider.id, address: address, model: model.trimmingCharacters(in: .whitespaces), typedKey: key)
+        working = false
+        guard problem == nil else { return false }
+        key = ""
+        replacing = false
+        return true
+    }
+}
+
+// MARK: - Pieces
+
+/// The small state word at the end of a row: "In use", "Key saved", "Set up".
+struct Tag: View {
+    let text: String
+    var active = false
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(active ? P.primary : P.textSecondary)
+            .padding(.horizontal, 8)
+            .frame(height: 20)
+            .background(active ? P.primaryLight : P.bgSecondary, in: Capsule())
+            .overlay(Capsule().strokeBorder(active ? P.primary.opacity(0.35) : P.border))
+            .fixedSize()
+    }
+}
+
+struct FormField: View {
+    let label: String
+    var placeholder = ""
+    var hint = ""
+    var secure = false
+    @SwiftUI.Binding var text: String
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(.system(size: 12, weight: .semibold))
+            Group {
+                if secure { SecureField(placeholder, text: $text) } else { TextField(placeholder, text: $text) }
+            }
+            .textFieldStyle(.plain)
+            .font(.vBody)
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background(P.bg, in: RoundedRectangle(cornerRadius: P.Radius.sm))
+            .overlay(RoundedRectangle(cornerRadius: P.Radius.sm).strokeBorder(focused ? P.primary : P.border))
+            .focused($focused)
+            if !hint.isEmpty { Text(hint).font(.vMeta).foregroundStyle(P.textSecondary) }
+        }
+    }
+}
+
+/// A bordered list of rows with hairlines between them.
+private struct ListBox<Item: Identifiable, Row: View>: View {
+    let items: [Item]
+    @ViewBuilder let row: (Item) -> Row
+    var body: some View {
+        Rows(items: items, row: row)
+            .background(P.bg, in: RoundedRectangle(cornerRadius: P.Radius.base))
+            .clipShape(RoundedRectangle(cornerRadius: P.Radius.base))
+            .overlay(RoundedRectangle(cornerRadius: P.Radius.base).strokeBorder(P.border))
+    }
+}
+
+private struct RowHead: View {
+    let name: String
+    let hint: String
+    let tag: String
+    var active = false
+    var chevron: Bool?
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(name).font(.system(size: 13, weight: .semibold))
+                Text(hint).font(.vMeta).foregroundStyle(P.textSecondary).lineLimit(2)
+            }
+            Spacer(minLength: 8)
+            Tag(text: tag, active: active)
+            if let chevron {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(P.textSecondary)
+                    .rotationEffect(.degrees(chevron ? 90 : 0))
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
+    }
+}
+
+/// Rises into place out of a blur, a beat after the one before it.
+private struct Rise: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let delay: Double
+    @State private var shown = false
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .blur(radius: shown ? 0 : 6)
+            .offset(y: shown ? 0 : 6)
+            .onAppear {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.4).delay(delay)) { shown = true }
+            }
+    }
+}
+
+extension View {
+    func rise(_ step: Int = 0) -> some View { modifier(Rise(delay: Double(step) * 0.1)) }
+}
+
+// MARK: - AI connection
+
+struct AIConnectionEditor: View {
+    @Environment(AppModel.self) private var model
+    @Bindable var form: ConnectionForm
+
+    private func tag(_ provider: AIProvider) -> (String, Bool) {
+        if !provider.available { return ("Not yet", false) }
+        if model.activeProvider == provider.id { return ("In use", true) }
+        if model.keyed.contains(provider.id) { return ("Key saved", false) }
+        return (provider.address.isEmpty ? "Set up" : "Saved", false)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ListBox(items: AIProvider.all) { provider in
+                let (text, active) = tag(provider)
+                let open = form.open == provider.id
+                VStack(alignment: .leading, spacing: 0) {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.2)) { form.toggle(provider, model) }
+                    } label: {
+                        RowHead(name: provider.name, hint: provider.hint, tag: text, active: active, chevron: open)
+                    }
+                    .buttonStyle(.plain)
+                    if open {
+                        Group {
+                            if provider.available {
+                                ProviderBody(provider: provider, form: form)
+                            } else {
+                                Text("Not available yet. Custom endpoint reaches any OpenAI-compatible service, including a gateway in front of this one.")
+                                    .font(.vMeta).foregroundStyle(P.textSecondary)
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 14)
+                        .transition(.opacity)
+                    }
+                }
+                .background(active ? P.primaryLight : .clear)
+            }
+            if let provider = form.subject(model) {
+                ModelField(form: form, provider: provider)
+            }
+            if let problem = form.problem {
+                Text(problem).font(.vMeta).foregroundStyle(P.caution).textSelection(.enabled)
+            }
+        }
+    }
+}
+
+private struct ProviderBody: View {
+    @Environment(AppModel.self) private var model
+    let provider: AIProvider
+    @Bindable var form: ConnectionForm
+
+    private var hasSavedKey: Bool { model.keyed.contains(provider.id) }
+    private var idle: String {
+        provider.needsKey && !hasSavedKey && form.key.isEmpty ? "Add a key to test it." : "Check it before you rely on it."
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if provider.needsAddress {
+                FormField(label: provider.addressLabel, placeholder: provider.addressPlaceholder, hint: provider.addressHint, text: $form.address)
+            }
+            if hasSavedKey && !form.replacing {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(provider.needsKey ? "API key" : "Key").font(.system(size: 12, weight: .semibold))
+                    HStack(spacing: 8) {
+                        Text(provider.keyMask ?? "").font(.system(size: 12, design: .monospaced)).foregroundStyle(P.textSecondary)
+                        Button("Replace") { form.replacing = true }.buttonStyle(QuietButtonStyle())
+                    }
+                    .frame(height: 30)
+                }
+            } else {
+                FormField(
+                    label: provider.needsKey ? "API key" : "Key (optional)", placeholder: provider.keyPlaceholder,
+                    hint: "Kept in the Keychain on this Mac.", secure: true, text: $form.key
+                )
+                if let url = provider.keyURL {
+                    Link("Get a key from \(provider.name)", destination: url)
+                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(P.primary)
+                }
+            }
+            HStack(spacing: 10) {
+                Button(form.testing ? "Testing…" : "Test") { Task { await form.test(model) } }
+                    .buttonStyle(ActionButtonStyle())
+                    .disabled(form.testing)
+                Text(form.sentence ?? idle)
+                    .font(.vMeta)
+                    .foregroundStyle(form.sentence == nil ? P.textSecondary : form.good ? P.success : P.caution)
+                    .textSelection(.enabled)
+            }
+            if hasSavedKey || !provider.address.isEmpty || !provider.model.isEmpty {
+                Button("Remove from this device") {
+                    Task {
+                        await model.removeProvider(provider.id)
+                        form.load(provider)
+                    }
+                }
+                .buttonStyle(QuietButtonStyle())
+                .padding(.leading, -8)
+            }
+        }
+    }
+}
+
+private struct ModelField: View {
+    @Bindable var form: ConnectionForm
+    let provider: AIProvider
+
+    var body: some View {
+        if form.models.isEmpty {
+            FormField(label: "Model", placeholder: "The model's id", hint: "Type the id, or press Test on \(provider.name) to load the service's own list.", text: $form.model)
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Model").font(.system(size: 12, weight: .semibold))
+                Menu {
+                    ForEach(form.models, id: \.self) { id in Button(id) { form.model = id } }
+                } label: {
+                    HStack {
+                        Text(form.model.isEmpty ? "Pick a model" : form.model).font(.vBody)
+                        Spacer()
+                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(P.textSecondary)
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(height: 30)
+                    .background(P.bg, in: RoundedRectangle(cornerRadius: P.Radius.sm))
+                    .overlay(RoundedRectangle(cornerRadius: P.Radius.sm).strokeBorder(P.border))
+                    .contentShape(Rectangle())
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                Text("Loaded from the service's own model list.").font(.vMeta).foregroundStyle(P.textSecondary)
+            }
+        }
+    }
+}
+
+// MARK: - Tools
+
+private struct ToolRow: Identifiable {
+    let id: String
+    let name: String
+    let hint: String
+    let tag: String
+    var active = false
+}
+
+struct ToolsList: View {
+    @Environment(AppModel.self) private var model
+
+    private var rows: [ToolRow] {
+        func source(_ id: String) -> WatchSource? { model.sources.first { $0.id == id } }
+        let pi = source("pi")
+        let count = model.sessions.filter { $0.tool == "pi" }.count
+        var rows = [
+            ToolRow(id: "gitlab", name: "GitLab", hint: "Merge requests, review threads and pipelines. Its extension is not built yet.", tag: "Not yet"),
+            ToolRow(id: "jira", name: "Jira", hint: "Issues you own, review or QA. Its extension is not built yet.", tag: "Not yet"),
+            ToolRow(id: "slack", name: "Slack", hint: "Threads and channels you follow. Its extension is not built yet.", tag: "Not yet"),
+            ToolRow(
+                id: "pi", name: "pi sessions",
+                hint: pi?.on == true ? "\(Rich.count(count)) session\(count == 1 ? "" : "s") in the last week. Read from pi's session files." : (pi?.detail ?? "Not found on this Mac."),
+                tag: pi?.on == true ? "Found" : "Not found", active: pi?.on == true
+            ),
+            ToolRow(id: "opencode", name: "opencode sessions", hint: source("opencode")?.detail ?? "Not found on this Mac.", tag: "Not yet"),
+        ]
+        if let hooks = source("webhooks") {
+            rows.append(ToolRow(id: "webhooks", name: hooks.label, hint: hooks.detail, tag: hooks.on ? "On" : "Off", active: hooks.on))
+        }
+        return rows
+    }
+
+    var body: some View {
+        ListBox(items: rows) { row in
+            RowHead(name: row.name, hint: row.hint, tag: row.tag, active: row.active)
+        }
+    }
+}
+
+// MARK: - Onboarding
+
+struct OnboardingView: View {
+    @Environment(AppModel.self) private var model
+    // In a snapshot render the custom row starts open, so the picture shows the form.
+    @State private var form = ConnectionForm(open: Snapshotter.folder == nil ? nil : "anthropic")
+
+    private var step: Int { model.onboardingStep }
+
+    private func go(_ next: Int) {
+        withAnimation(.easeOut(duration: 0.25)) { model.onboardingStep = next }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Group {
+                switch step {
+                case 1: welcome
+                case 2: connect
+                case 3: tools
+                default: ready
+                }
+            }
+            .frame(width: 560)
+            .frame(maxHeight: .infinity)
+            .id(step)
+            .transition(.opacity)
+            footer.frame(width: 560).padding(.top, 16).padding(.bottom, 24)
+        }
+        .frame(maxWidth: .infinity)
+        .onAppear { form.load(form.subject(model)) }
+    }
+
+    private var mark: some View {
+        ZStack {
+            Circle().strokeBorder(P.primary.opacity(0.2), lineWidth: 1.5)
+            Circle().strokeBorder(P.primary.opacity(0.5), lineWidth: 1.5).padding(9)
+            Circle().fill(P.primary).padding(19)
+        }
+        .frame(width: 48, height: 48)
+        .accessibilityHidden(true)
+    }
+
+    private var welcome: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            mark
+            Text("One place for the work that needs you.").font(.vDisplay).padding(.top, 4).rise()
+            Text("Vision keeps a task for each piece of work and binds its Jira issue, merge requests, Slack threads and coding sessions to it.")
+                .font(.system(size: 14)).lineSpacing(4).foregroundStyle(P.textSecondary).rise(1)
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array([
+                    "Events on anything bound flow into the task, in order.",
+                    "When something needs you, the notch opens and a notification arrives.",
+                    "Vision drafts replies and reviews. Nothing is sent until you send it.",
+                ].enumerated()), id: \.offset) { index, line in
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        IDChip(text: "\(index + 1)")
+                        Text(line).font(.system(size: 14))
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(P.bgSecondary, in: RoundedRectangle(cornerRadius: P.Radius.base))
+            .overlay(RoundedRectangle(cornerRadius: P.Radius.base).strokeBorder(P.border))
+            .rise(2)
+            Text("Setup takes about two minutes. Everything here can be changed later in Settings.")
+                .font(.vMeta).foregroundStyle(P.textSecondary).rise(3)
+        }
+        .frame(maxHeight: .infinity, alignment: .center)
+    }
+
+    private var connect: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Connect your AI").font(.vHeading)
+                    Text("Pick the one you use. The key stays on this Mac, in the Keychain.").font(.vMeta).foregroundStyle(P.textSecondary)
+                }
+                .rise()
+                AIConnectionEditor(form: form).rise(1)
+            }
+            .padding(.top, 32)
+            .padding(.horizontal, 1)
+        }
+        .scrollIndicators(.never)
+    }
+
+    private var tools: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Connect the tools Vision watches.").font(.vHeading)
+                    Text("Each one arrives as an extension. Sessions and custom webhooks work today; GitLab, Jira and Slack come next.")
+                        .font(.vMeta).foregroundStyle(P.textSecondary)
+                }
+                .rise()
+                ToolsList().rise(1)
+            }
+            .padding(.top, 32)
+            .padding(.horizontal, 1)
+        }
+        .scrollIndicators(.never)
+    }
+
+    private var ready: some View {
+        let count = model.sessions.filter { $0.tool == "pi" }.count
+        let lines: [(String, String)] = [
+            ("Model", model.connectionSummary ?? "No AI connection yet. Add one in Settings when you are ready."),
+            ("Tools", "Custom webhooks are on. GitLab, Jira and Slack are not available yet."),
+            ("Sessions", model.sources.first { $0.id == "pi" }?.on == true
+                ? "pi found, \(Rich.count(count).lowercased()) session\(count == 1 ? "" : "s"). Name one with an issue key and it binds to its task."
+                : "pi was not found on this Mac."),
+        ]
+        return VStack(alignment: .leading, spacing: 16) {
+            mark
+            Text("You are set.").font(.vDisplay).padding(.top, 4).rise()
+            VStack(spacing: 0) {
+                ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                    if index > 0 { Rectangle().fill(P.border).frame(height: 1) }
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(line.0).font(.vRowTitle).frame(width: 96, alignment: .leading)
+                        Text(line.1).font(.vBody).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+            }
+            .overlay(RoundedRectangle(cornerRadius: P.Radius.base).strokeBorder(P.border))
+            .rise(1)
+            Text("Vision starts with no tasks. Create one yourself, or let a webhook write into one.")
+                .font(.vMeta).foregroundStyle(P.textSecondary).rise(2)
+        }
+        .frame(maxHeight: .infinity, alignment: .center)
+    }
+
+    private var footer: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 4) {
+                ForEach(1...4, id: \.self) { index in
+                    Circle().fill(index <= step ? P.primary : P.border).frame(width: 6, height: 6)
+                }
+            }
+            .accessibilityElement()
+            .accessibilityLabel("Step \(step) of 4")
+            Text("\(step) of 4").font(.system(size: 12, weight: .semibold)).foregroundStyle(P.textSecondary)
+            Spacer()
+            if step > 1 { Button("Back") { go(step - 1) }.buttonStyle(QuietButtonStyle()) }
+            switch step {
+            case 1:
+                Button("Set up Vision") { go(2) }.buttonStyle(ActionButtonStyle(primary: true))
+            case 2:
+                if form.ready(model) {
+                    Button(form.working ? "Connecting…" : "Continue") {
+                        Task { if await form.use(model) { go(3) } }
+                    }
+                    .buttonStyle(ActionButtonStyle(primary: true))
+                    .disabled(form.working)
+                } else {
+                    Button("Skip for now") { go(3) }.buttonStyle(ActionButtonStyle())
+                }
+            case 3:
+                Button("Continue") { go(4) }.buttonStyle(ActionButtonStyle(primary: true))
+            default:
+                Button("Open Vision") { model.finishOnboarding() }.buttonStyle(ActionButtonStyle(primary: true))
+            }
+        }
+    }
+}
+
+// MARK: - Setup
+
+private struct SettingsBlock<Content: View>: View {
+    let title: String
+    var hint = ""
+    @ViewBuilder var content: Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 15, weight: .semibold))
+                if !hint.isEmpty { Text(hint).font(.vMeta).foregroundStyle(P.textSecondary) }
+            }
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct SwitchRow: View {
+    let title: String
+    let hint: String
+    @SwiftUI.Binding var isOn: Bool
+    var enabled = true
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title).font(.system(size: 13, weight: .medium))
+                Text(hint).font(.vMeta).foregroundStyle(P.textSecondary)
+            }
+            Spacer()
+            Toggle(title, isOn: $isOn).toggleStyle(.switch).controlSize(.small).labelsHidden().tint(P.primary).disabled(!enabled)
+        }
+        .padding(.vertical, 8)
+        .opacity(enabled ? 1 : 0.6)
+    }
+}
+
+struct SetupView: View {
+    @Environment(AppModel.self) private var model
+    @State private var form = ConnectionForm()
+
+    /// "Vision 0.1.0 (12)" in a released build; a development build has no bundle version to show.
+    private static var versionLine: String {
+        let info = Bundle.main.infoDictionary
+        guard let version = info?["CFBundleShortVersionString"] as? String else { return "Vision, development build" }
+        let build = info?["CFBundleVersion"] as? String
+        return "Vision \(version)" + (build.map { " (\($0))" } ?? "")
+    }
+
+    var body: some View {
+        @Bindable var model = model
+        ScrollView {
+            VStack(alignment: .leading, spacing: 28) {
+                SettingsBlock(title: "AI connection", hint: "Each provider keeps its own key on this Mac. Switching never loses one.") {
+                    AIConnectionEditor(form: form)
+                    if let provider = form.subject(model), form.changed(model) {
+                        Button(form.working ? "Connecting…" : "Use \(provider.name)") { Task { _ = await form.use(model) } }
+                            .buttonStyle(ActionButtonStyle(primary: true))
+                            .disabled(!form.ready(model) || form.working)
+                    }
+                }
+                SettingsBlock(title: "Tools", hint: "What Vision reads to keep your tasks current. Each one is an extension of the core.") {
+                    ToolsList()
+                }
+                SettingsBlock(title: "Interruptions", hint: "How Vision tells you that something needs you.") {
+                    VStack(spacing: 0) {
+                        SwitchRow(title: "Open the notch", hint: "A strip at the top of the screen that opens on what is waiting.", isOn: $model.notchEnabled)
+                        Rectangle().fill(P.border).frame(height: 1)
+                        SwitchRow(title: "Send a macOS notification", hint: "Not built yet.", isOn: .constant(false), enabled: false)
+                        Rectangle().fill(P.border).frame(height: 1)
+                        SwitchRow(title: "Nudge me inside a chat", hint: "Not built yet.", isOn: .constant(false), enabled: false)
+                    }
+                }
+                SettingsBlock(title: "General") {
+                    SwitchRow(title: "Open Vision at login", hint: "Needs a packaged build; not available in this one.", isOn: .constant(false), enabled: false)
+                    Button("Run setup again") { model.runSetupAgain() }.buttonStyle(QuietButtonStyle()).padding(.leading, -8)
+                    Text(Self.versionLine).font(.vMeta).foregroundStyle(P.textSecondary).textSelection(.enabled).padding(.top, 6)
+                }
+            }
+            .frame(maxWidth: 600, alignment: .leading)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 28)
+            .frame(maxWidth: .infinity)
+        }
+        .onAppear { form.load(form.subject(model)) }
+    }
+}

@@ -1,0 +1,165 @@
+# The kernel
+
+Vision's core is a small kernel and the extensions that run on it. The kernel knows what a task is and nothing about
+any one service. GitLab, Jira, Slack, GitHub, the chat assistant and the session readers are all extensions, and each
+gets the same API. This page describes the kernel; [extensions.md](extensions.md) describes how to write an extension.
+
+```
+┌──────────────────────────── macOS app (Swift) ────────────────────────────┐
+│  window, notch, onboarding, Settings; keeps the AI key in the Keychain     │
+└───────────────▲───────────────────────────────────────────┬───────────────┘
+                │ JSON-RPC 2.0, one JSON object per line, on stdio            │
+┌───────────────┴───────────────────────────────────────────▼───────────────┐
+│  kernel        tasks · bindings · events (SQLite)                          │
+│                RPC server · webhook listener (127.0.0.1) · extension host  │
+├────────────────────────────────────────────────────────────────────────────┤
+│  extensions    sessions · assistant · webhooks · yours                     │
+└────────────────────────────────────────────────────────────────────────────┘
+```
+
+## What the kernel owns
+
+| Part | File | What it does |
+|---|---|---|
+| Store | `core/src/kernel/store.ts` | Tasks, what is bound to each, and the events that flowed into it, in SQLite. |
+| RPC server | `core/src/kernel/rpc.ts` | JSON-RPC 2.0 over stdio for the app. |
+| Webhook listener | `core/src/kernel/hooks.ts` | `POST /hooks/<extension>/<name>` on this computer only. |
+| Extension host | `core/src/kernel/kernel.ts` | Loads extensions, hands each its API, routes events between them. |
+| Extension API | `core/src/api.ts` | The types an extension is written against. |
+| Entry point | `core/src/main.ts` | Starts the kernel, loads the built-in extensions, then yours. |
+
+## The model
+
+**Task.** The core item. Its id is `T-<n>`, issued once and never reused. A task has a title, a state (`waiting`,
+`later` or `done`), and a `last` line: the newest event, as `Kind: text`.
+
+**Binding.** A thing a task follows: `{ kind, ref, label }`. `kind` says what sort of thing it is (`jira`, `gitlab`,
+`slack`, `session`, or whatever an extension brings, such as `github`); `ref` names it (`PAY-1312`, `!482`,
+`#payments`, `review PAY-1312`); `label` is a short state shown beside it. A kind is lower-case letters, digits and
+dashes. The kernel does not keep a list of kinds: any extension may use any kind.
+
+**Event.** Something that happened, written into a task's flow: `{ kind, source, who, text, note, at }`. Here `kind` is
+what happened in a word or two (`Reply`, `Pipeline`, `Mention`), and `source` is where it came from: a binding kind,
+`you`, `vision`, or an extension's id. The app picks the glyph from `source`.
+
+**Routing.** An event that arrives for a thing (`gitlab !482`) is written into every task that binds that thing. An
+event may wake a task: a task in `later` or `done` moves back to `waiting`.
+
+## Start-up
+
+1. `main.ts` creates the kernel on the data folder (`VISION_DATA_DIR`, default
+   `~/.vision`) and opens `vision.sqlite`.
+2. The webhook listener starts on `127.0.0.1`, port `VISION_HOOKS_PORT` (default `4747`). If that port is taken, it
+   takes any free port for this run and logs which. `0` asks for a free port outright.
+3. The built-in extensions load, in order: `sessions`, `assistant`, `webhooks`.
+4. Your extensions load from `<data folder>/extensions/`, in name order.
+5. The kernel serves the app until the app closes stdin. Then every `shutdown` listener runs, the listener closes, and
+   the store closes.
+
+An extension that throws while loading is recorded with its error and skipped. It never stops the core or another
+extension. `extensions.list` reports each extension with its `error`, methods, webhooks and sources.
+
+## The data folder
+
+```
+~/.vision/
+  config.json                the app's settings: AI connection in use, onboarding, the notch (no keys)
+  vision.sqlite              tasks, bindings, events
+  extensions/                your extensions (see extensions.md)
+  extension-data/<id>/       one folder per extension, for its own files
+    assistant/durable.sqlite the chat assistant's Pi Durable store
+    webhooks/token           the custom webhook token, mode 0600
+```
+
+## JSON-RPC
+
+One JSON object per line, LF-terminated. Stdout carries protocol records only; logs go to stderr. Requests are handled
+concurrently and each reply carries its request's `id`.
+
+### Kernel methods
+
+| Method | Params | Result |
+|---|---|---|
+| `ping` | | `{ ok, dataDir }` |
+| `extensions.list` | | `[{ id, origin, error, methods, webhooks, sources }]` |
+| `sources.list` | | `[{ id, label, on, detail }]`, one per registered source |
+| `tasks.list` | | Task summaries, newest change first |
+| `tasks.get` | `id` | The task with its `flow` |
+| `tasks.create` | `title`, `state?` | The new task |
+| `tasks.setState` | `id`, `state` | The task |
+| `tasks.bind` | `id`, `kind`, `ref`, `label?` | The task |
+| `tasks.unbind` | `id`, `kind`, `ref` | The task |
+| `tasks.addEvent` | `id`, `kind`, `source`, `who`, `text`, `note?`, `wake?` | The task |
+| `events.recent` | `limit?` | The newest events across all tasks |
+| `sessions.list` | | Every session from every provider, each with its `taskId` |
+
+`dev.seed` (in `main.ts`) fills an empty store with sample tasks. It refuses a store that already has tasks.
+
+### Methods the built-in extensions add
+
+| Method | From | What it does |
+|---|---|---|
+| `connection.providers` | assistant | The kinds of AI connection: Anthropic, custom endpoint, local server. |
+| `connection.check` | assistant | Validates an address and returns the base URL requests are built on. |
+| `connection.models` | assistant | The service's model list: Anthropic's through its SDK, otherwise `GET <base>/models`. |
+| `connection.test` | assistant | The same request, reported as one sentence plus the model ids and a suggested model. |
+| `connection.use` | assistant | Switches to `{ providerId, address, model, apiKey? }`. The key stays in memory. |
+| `connection.current` | assistant | `{ model }`, as `provider/modelId`, or null. |
+| `connection.clear` | assistant | Stops using the connection. |
+| `chat.send` | assistant | `{ text, requestId? }` → `{ text, submissionId }`. |
+| `webhooks.info` | webhooks | `{ url, token }` for the custom webhook. |
+
+### Notifications to the app
+
+| Method | Params | When |
+|---|---|---|
+| `tasks.changed` | `{ id }` (`null` when many changed) | A task was created, bound, unbound, changed state, or got an event. |
+| `sessions.changed` | the session list | The set of sessions, or any session's state, changed. Checked every 5 seconds. |
+
+Extensions may send their own with `vision.notify`.
+
+### Errors
+
+| Code | Meaning |
+|---|---|
+| `-32700` | The line was not JSON. |
+| `-32601` | Unknown method. |
+| `-32602` | A parameter is missing or has the wrong shape. |
+| `-32004` | No such task. |
+| `-32003` | `dev.seed` on a store that already has tasks. |
+| `-32000` | An extension's method threw. The message is the error's message. |
+
+## Webhooks
+
+The listener accepts `POST` only, on `127.0.0.1` only, with a body of at most 1 MB. A path is
+`/hooks/<extension id>/<name>`. The kernel does no authentication: each extension checks its own caller. Anything that
+must reach the listener from another machine needs a tunnel or relay that you set up; the kernel never listens on a
+public address.
+
+A handler that throws answers `500` with a fixed message and logs the error; the caller never sees the detail.
+
+## Sessions
+
+A session provider returns the coding-agent sessions it can see. The kernel merges every provider's list and attaches a
+`taskId` to each session: the task that binds the session by name (kind `session`), or else the task that binds the
+session's issue (kind `jira`).
+
+## Events between extensions
+
+| Event | Payload | When |
+|---|---|---|
+| `task.event` | `{ task, event, woke }` | An event was written into a task's flow, by the app or any extension. |
+| `task.changed` | `{ id }` | A task was created, bound, unbound or changed state. |
+| `shutdown` | | The core is stopping. |
+
+Listeners run in the order they were registered. One that throws is logged and skipped. `shutdown` listeners are
+awaited; the others are not.
+
+## Limits today
+
+- The chat assistant has no tools yet. An extension cannot give it one; the hook will be `vision.registerTool`, built on
+  Pi Durable's `defineTool`.
+- Extensions load once, at start. There is no reload and no unload.
+- Extensions run inside the core's process with your permissions. There is no sandbox. Install only code you trust.
+- The store has no migrations yet. The schema is created if it is missing and otherwise left as it is.
+- A session finds its task through bindings of kind `session` and `jira` only.

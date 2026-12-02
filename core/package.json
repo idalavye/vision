@@ -1,0 +1,31 @@
+{
+  "name": "vision-core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Vision's core: a kernel (tasks, bindings, events, the app's JSON-RPC channel, the webhook listener) and the extensions that run on it.",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "start": "node dist/main.js",
+    "smoke": "node dist/smoke.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "0.129.0",
+    "@earendil-works/chord": "1.7.0",
+    "@earendil-works/pi-ai": "1.7.0",
+    "@earendil-works/pi-durable": "1.7.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "typescript": "5.9.3"
+  },
+  "exports": {
+    "./api": {
+      "types": "./dist/api.d.ts",
+      "default": "./dist/api.js"
+    }
+  }
+}

@@ -1,0 +1,100 @@
+import type { Binding, EventSource, Store, TaskState } from "./kernel/store.js";
+
+interface Sample {
+	title: string;
+	state: TaskState;
+	bindings: [Binding["kind"], string, string][];
+	flow: [kind: string, source: EventSource, who: string, text: string, note?: string][];
+}
+
+/** The sample tasks from the mockups, for trying the app before Jira, GitLab and Slack are connected. */
+const SAMPLES: Sample[] = [
+	{
+		title: "Idempotency keys for capture retry",
+		state: "later",
+		bindings: [
+			["jira", "PAY-1287", "In Progress"],
+			["session", "PAY-1287", "pi"],
+		],
+		flow: [["Session", "session", "PAY-1287 · pi", "Running the capture retry tests, 3 of 12 passing."]],
+	},
+	{
+		title: "Settlement report drops FX rows",
+		state: "later",
+		bindings: [
+			["jira", "PAY-1320", "In Progress"],
+			["session", "PAY-1320", "opencode"],
+		],
+		flow: [
+			["Session", "session", "PAY-1320 · opencode", "Wrote the FX rounding fix. Nothing is committed yet."],
+			["Mention", "jira", "Mert", "“@you can you confirm the rounding rule?”"],
+		],
+	},
+	{
+		title: "Migrate notifications to queue",
+		state: "later",
+		bindings: [["gitlab", "!489", "pipeline running"]],
+		flow: [["Review request", "gitlab", "Elif", "Requested your review on !489. 14 files, 312 added, 88 removed."]],
+	},
+	{
+		title: "3DS fallback flow",
+		state: "waiting",
+		bindings: [
+			["jira", "PAY-1298", "Ready for QA"],
+			["session", "qa PAY-1298", "opencode"],
+			["slack", "#release-train", "thread, always"],
+		],
+		flow: [
+			["Status", "jira", "Jira", "PAY-1298 moved to Ready for QA. You own QA."],
+			["Session", "session", "qa PAY-1298 · opencode", "On the 3DS fallback checklist, step 4 of 7."],
+			["Mention", "slack", "Mert · #release-train", "“@you QA sign-off for PAY-1298 before Thursday?”"],
+		],
+	},
+	{
+		title: "Refund 500 on partial capture",
+		state: "waiting",
+		bindings: [
+			["jira", "PAY-1312", "In Review"],
+			["gitlab", "!482", "pipeline passed"],
+			["session", "review PAY-1312", "pi"],
+		],
+		flow: [
+			["Status", "jira", "Jira", "PAY-1312 moved to In Review. You are the reviewer."],
+			["Reply", "gitlab", "Deniz", "Replied on 2 threads and pushed a3f9c1e."],
+		],
+	},
+	{
+		title: "Webhook dispatcher retries",
+		state: "waiting",
+		bindings: [
+			["jira", "PAY-1305", "In Review"],
+			["gitlab", "!476", "pipeline failed"],
+			["gitlab", "!473", "1 of 2 approvals"],
+			["slack", "#payments-eng", "thread, always"],
+			["slack", "#incidents", "channel, when related"],
+		],
+		flow: [
+			["Opened", "gitlab", "You", "Opened !476 Add retry to webhook dispatcher"],
+			["Message", "slack", "Selin · #payments-eng", "“Staging webhooks are timing out again since the dispatcher change landed.”"],
+			["Pipeline", "gitlab", "Pipeline", "Failed on !476. The integration-tests job timed out."],
+			[
+				"Message",
+				"slack",
+				"Mert · #incidents",
+				"“Seeing webhook timeouts on staging since about 16:30.”",
+				"Matched to this task: same timeouts as the failed job on !476.",
+			],
+			["Mention", "slack", "Selin · #payments-eng", "“@you can you confirm !476 is safe to revert?”"],
+		],
+	},
+];
+
+export function seedSample(store: Store): void {
+	for (const sample of SAMPLES) {
+		const task = store.createTask(sample.title, sample.state);
+		for (const [kind, ref, label] of sample.bindings) store.bind(task.id, { kind, ref, label });
+		for (const [kind, source, who, text, note] of sample.flow) store.addEvent(task.id, { kind, source, who, text, note: note ?? null });
+		// addEvent keeps the state; restore the sample's own.
+		store.setState(task.id, sample.state);
+	}
+}
