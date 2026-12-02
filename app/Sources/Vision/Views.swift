@@ -24,6 +24,7 @@ struct RootView: View {
                         case .watching: WatchingView()
                         case .setup: SetupView()
                         case .task: TaskView()
+                        case .review: ReviewView()
                         }
                     }
                 }
@@ -67,6 +68,7 @@ private struct TitleBar: View {
         case .watching: return "Watching"
         case .setup: return "Settings"
         case .task(let id): return model.current.map { "\($0.id) · \($0.title)" } ?? id
+        case .review(let task, _): return model.review.map { "\(task) · !\($0.iid) threads" } ?? "\(task) · threads"
         }
     }
 
@@ -581,6 +583,8 @@ struct TaskView: View {
                             }
                             WrapLayout(spacing: 8) {
                                 ForEach(task.bindings, id: \.self) { binding in
+                                    // A merge request Vision can read opens its review threads.
+                                    let reviewable = binding.kind == .gitlab && binding.ref.contains("/") && model.toolsConnected.contains("gitlab")
                                     Chip {
                                         Glyph(kind: binding.kind.rawValue, size: 14)
                                         if binding.isOpaque {
@@ -589,7 +593,15 @@ struct TaskView: View {
                                             Text(binding.ref).font(.vMono)
                                             if !binding.label.isEmpty { Text(binding.label).font(.vMeta) }
                                         }
+                                        if reviewable {
+                                            Text("Threads").font(.system(size: 11, weight: .semibold)).foregroundStyle(P.primary)
+                                        }
                                     }
+                                    .contentShape(Capsule())
+                                    .onTapGesture {
+                                        if reviewable { Task { await model.openReview(task: task.id, ref: binding.ref) } }
+                                    }
+                                    .accessibilityAddTraits(reviewable ? .isButton : [])
                                 }
                                 Button("Bind a session") { picker = picker == .session ? nil : .session }.buttonStyle(QuietButtonStyle())
                                 Button("Follow in Slack") { picker = picker == .slack ? nil : .slack }.buttonStyle(QuietButtonStyle())

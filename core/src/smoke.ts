@@ -12,7 +12,13 @@ const dataDir = mkdtempSync(join(tmpdir(), "vision-smoke-"));
 // Anthropic's model list and streamed Messages API. It starts first so the core can be pointed at it.
 let sawKey = "";
 let sawModel = "";
-const gitlabDemo = { pipeline: "running", notes: [{ id: 10, body: "Opened for review.", system: false, type: null as string | null, author: { id: 7, name: "You Yourself" } }] };
+const gitlabDemo: { pipeline: string; notes: { id: number; body: string; system: boolean; type: string | null; author: { id: number; name: string } }[]; thread: Record<string, unknown>[]; approved: boolean } = { approved: false, thread: [], pipeline: "running", notes: [{ id: 10, body: "Opened for review.", system: false, type: null as string | null, author: { id: 7, name: "You Yourself" } }] };
+Object.assign(gitlabDemo, {
+	thread: [
+		{ id: 20, body: "The TTL is hard-coded here.", system: false, type: "DiffNote", resolvable: true, resolved: false, author: { id: 7, name: "You Yourself" }, created_at: "2026-12-02T10:00:00Z", position: { new_path: "store.go", old_path: "store.go", new_line: 82, old_line: null } },
+		{ id: 21, body: "Moved it into config. Another look?", system: false, type: "DiffNote", resolvable: true, resolved: false, author: { id: 9, name: "Elif" }, created_at: "2026-12-02T10:04:00Z" },
+	],
+});
 const slackDemo = {
 	thread: [{ ts: "1700000000.000100", user: "U0SELIN", text: "Staging webhooks are timing out again." }],
 	channel: [] as { ts: string; user: string; text: string }[],
@@ -25,13 +31,40 @@ const fake = createServer((request, response) => {
 
 	// GitLab's REST API: who the token is, one merge request, its notes.
 	if (url.pathname.startsWith("/api/v4/")) {
-		if (request.headers["private-token"] !== "glpat-test") return void reply(401, { message: "401 Unauthorized" });
+		const token = request.headers["private-token"];
+		if (token !== "glpat-test" && token !== "glpat-write") return void reply(401, { message: "401 Unauthorized" });
+		// Only the write token may change anything, as GitLab does for a read_api token.
+		if (request.method !== "GET" && token !== "glpat-write") return void reply(403, { error: "insufficient_scope" });
 		const path = (request.url ?? "").slice("/api/v4".length).split("?")[0];
 		if (path === "/user") return void reply(200, { id: 7, username: "you", name: "You Yourself" });
 		if (path === "/projects/demo%2Fpayments/merge_requests/7") {
 			return void reply(200, { iid: 7, title: "Add retry to webhook dispatcher", state: "opened", head_pipeline: { status: gitlabDemo.pipeline } });
 		}
 		if (path === "/projects/demo%2Fpayments/merge_requests/7/notes") return void reply(200, [...gitlabDemo.notes].reverse());
+		if (path === "/projects/demo%2Fpayments/merge_requests/7/diffs") {
+			return void reply(200, [{ old_path: "store.go", new_path: "store.go", diff: "@@ -81,4 +81,4 @@\n func Put() error {\n-\treturn set(30)\n+\treturn set(cfg.TTL)\n }\n" }]);
+		}
+		if (path === "/projects/demo%2Fpayments/merge_requests/7/approvals") return void reply(200, { approved_by: gitlabDemo.approved ? [{ user: { id: 7 } }] : [] });
+		if (path === "/projects/demo%2Fpayments/merge_requests/7/approve" || path === "/projects/demo%2Fpayments/merge_requests/7/unapprove") {
+			gitlabDemo.approved = path.endsWith("/approve");
+			return void reply(201, {});
+		}
+		if (path === "/projects/demo%2Fpayments/merge_requests/7/discussions" && request.method === "GET") {
+			return void reply(200, [
+				{ id: "d1", individual_note: false, notes: gitlabDemo.thread },
+				{ id: "d2", individual_note: true, notes: [{ id: 30, body: "added 1 commit", system: true, author: { id: 9, name: "Elif" } }] },
+			]);
+		}
+		if (path === "/projects/demo%2Fpayments/merge_requests/7/discussions/d1/notes" && request.method === "POST") {
+			let body = "";
+			request.on("data", (chunk) => (body += chunk));
+			request.on("end", () => {
+				const note = { id: 22, body: (JSON.parse(body) as { body: string }).body, system: false, type: "DiffNote", resolvable: true, resolved: false, author: { id: 7, name: "You Yourself" }, created_at: "2026-12-02T10:05:00Z" };
+				gitlabDemo.thread.push(note);
+				reply(201, note);
+			});
+			return;
+		}
 		return void reply(404, { message: "404 Not Found" });
 	}
 
@@ -243,6 +276,31 @@ try {
 	const afterLab = await call<{ state: string; last: string; flow: { kind: string; who: string }[]; bindings: { kind: string; label: string }[] }>("tasks.get", { id: demo.id });
 	check("a review comment and a failed pipeline arrive", secondLook.delivered === 2 && afterLab.flow.some((e) => e.kind === "Review comment" && e.who === "Elif") && afterLab.flow.some((e) => e.kind === "Pipeline"), afterLab.last);
 	check("they wake the task and refresh the binding's label", afterLab.state === "waiting" && afterLab.bindings.some((b) => b.kind === "gitlab" && b.label === "open · pipeline failed"));
+
+	// Reviewing: the merge request's threads in order, a draft kept beside one, and a reply that only a write token may send.
+	interface Review {
+		approved: boolean;
+		threads: { id: string; status: string; file: string | null; line: number | null; hunk: { sign: string; text: string }[]; notes: { who: string }[]; draft: { text: string; by: string } | null }[];
+	}
+	const review = await call<Review>("gitlab.threads", { ref: mr.ref });
+	const first = review.threads[0];
+	check("a merge request's threads come with their lines", review.threads.length === 1 && first?.file === "store.go" && first.line === 82 && first.hunk.some((l) => l.sign === "+" && l.text.includes("cfg.TTL")), `${first?.file}:${first?.line}`);
+	check("the lines stop where the file does", first?.hunk.length === 4 && first.hunk[3]?.text === "}", first?.hunk.length);
+	check("a thread someone else answered last needs your reply", first?.status === "needs-reply" && first.notes.map((n) => n.who).join(",") === "You,Elif", first?.status);
+	await call("gitlab.saveDraft", { ref: mr.ref, discussion: "d1", text: "Looks good, resolving.", by: "vision" });
+	const drafted = await call<Review>("gitlab.threads", { ref: mr.ref });
+	check("a draft is kept beside its thread and nothing is sent", drafted.threads[0]?.status === "draft" && drafted.threads[0].draft?.by === "vision" && gitlabDemo.thread.length === 2);
+	const refusedWrite = await call("gitlab.reply", { ref: mr.ref, discussion: "d1", text: "Looks good, resolving." }).then(
+		() => "resolved",
+		(error: Error) => error.message,
+	);
+	check("a read-only token cannot send, and says what would", refusedWrite.startsWith("This token can only read."), refusedWrite);
+	await call("gitlab.connect", { address: origin, token: "glpat-write" });
+	const sent = await call<Review>("gitlab.reply", { ref: mr.ref, discussion: "d1", text: "Looks good, resolving." });
+	check("with a write token the reply is sent and the draft is gone", gitlabDemo.thread.length === 3 && sent.threads[0]?.status === "replied" && sent.threads[0].draft === null);
+	const approvedNow = await call<Review>("gitlab.approve", { ref: mr.ref });
+	const revoked = await call<Review>("gitlab.unapprove", { ref: mr.ref });
+	check("approving shows as approved, and can be revoked", !sent.approved && approvedNow.approved && !revoked.approved);
 
 	// Slack, against the stand-in: a thread followed always, a channel followed when related.
 	const badSlack = await call<{ ok: boolean; sentence: string }>("slack.test", { token: "xoxp-wrong" });

@@ -6,8 +6,13 @@ import { clip, loadJson, message, param, saveJson, serviceAddress } from "../sha
  * GitLab. Reads the merge requests your tasks bind and writes what happens on them into those tasks: comments and
  * review comments, approvals, new commits, the pipeline's verdict, merged or closed.
  *
- * It only reads (a token with the `read_api` scope is enough) and it polls, so it works from behind a firewall with
- * no webhook to set up. The app keeps the token in the Keychain and hands it over with `gitlab.connect`.
+ * Following needs only the `read_api` scope, and it polls, so it works from behind a firewall with no webhook to set
+ * up. The app keeps the token in the Keychain and hands it over with `gitlab.connect`.
+ *
+ * Reviewing: `gitlab.threads` reads a merge request's discussions in order, with the lines each one is about and a
+ * draft reply kept beside it. `gitlab.reply`, `gitlab.setResolved`, `gitlab.approve` and `gitlab.unapprove` are the
+ * only calls that write to GitLab. Each is one press of a button by the engineer; nothing here calls them on its own. They need a token with
+ * the `api` scope.
  *
  * A binding's ref is `group/project!iid`. `gitlab.resolve` turns what a person pastes (a merge request's link, or
  * `group/project!7`) into that form and checks the merge request exists.
@@ -42,6 +47,56 @@ interface Note {
 	system: boolean;
 	type?: string | null;
 	author: { id: number; name: string };
+	created_at?: string;
+	resolvable?: boolean;
+	resolved?: boolean;
+	position?: { new_path?: string; old_path?: string; new_line?: number | null; old_line?: number | null } | null;
+}
+
+interface Discussion {
+	id: string;
+	individual_note: boolean;
+	notes: Note[];
+}
+
+/** A reply written here and not yet sent. */
+interface Draft {
+	text: string;
+	by: string;
+	at: string;
+}
+
+interface HunkLine {
+	n: number | null;
+	sign: "+" | "-" | " ";
+	text: string;
+}
+
+/** The few lines of a unified diff around one line: two before, one after. */
+export function hunkAround(diff: string, line: { new?: number | null; old?: number | null }): HunkLine[] {
+	const rows: (HunkLine & { old: number | null; new: number | null })[] = [];
+	let oldN = 0;
+	let newN = 0;
+	const lines = diff.split("\n");
+	// A diff ends with a newline; the empty piece after it is not a line of the file.
+	if (lines[lines.length - 1] === "") lines.pop();
+	for (const raw of lines) {
+		const header = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
+		if (header) {
+			oldN = Number(header[1]);
+			newN = Number(header[2]);
+			continue;
+		}
+		if (raw.startsWith("\\")) continue;
+		const sign = raw[0] === "+" ? "+" : raw[0] === "-" ? "-" : " ";
+		const text = raw.slice(1);
+		if (sign === "+") rows.push({ n: newN, sign, text, old: null, new: newN++ });
+		else if (sign === "-") rows.push({ n: oldN, sign, text, old: oldN++, new: null });
+		else rows.push({ n: newN, sign, text, old: oldN++, new: newN++ });
+	}
+	const at = rows.findIndex((row) => (line.new != null ? row.new === line.new : row.old === line.old));
+	if (at === -1) return [];
+	return rows.slice(Math.max(0, at - 2), at + 2).map(({ n, sign, text }) => ({ n, sign, text }));
 }
 
 const DEFAULT_ADDRESS = "https://gitlab.com";
@@ -65,23 +120,30 @@ function labelFor(mr: MergeRequest): string {
 
 export default function gitlab(vision: VisionAPI): void {
 	const stateFile = join(vision.dataDir, "state.json");
-	const state = loadJson<{ seen: Record<string, Seen> }>(stateFile, { seen: {} });
+	const state = loadJson<{ seen: Record<string, Seen>; drafts?: Record<string, Record<string, Draft>> }>(stateFile, { seen: {} });
+	state.drafts ??= {};
 	let connection: Connection | undefined;
 	let lastError = "";
 	let followed = 0;
 	let busy = false;
 
-	async function call<T>(conn: { address: string; token: string }, path: string): Promise<T> {
+	/** One request. `send` makes it a write: the three review actions are the only callers that pass it. */
+	async function call<T>(conn: { address: string; token: string }, path: string, send?: { method: "POST" | "PUT"; body?: unknown }): Promise<T> {
 		let response: Response;
 		try {
 			response = await fetch(`${conn.address}/api/v4${path}`, {
-				headers: { "PRIVATE-TOKEN": conn.token, Accept: "application/json" },
+				method: send?.method ?? "GET",
+				headers: { "PRIVATE-TOKEN": conn.token, Accept: "application/json", ...(send?.body ? { "Content-Type": "application/json" } : {}) },
+				...(send?.body ? { body: JSON.stringify(send.body) } : {}),
 				signal: AbortSignal.timeout(15_000),
 			});
 		} catch {
 			throw new Error("Couldn't reach GitLab. Check the address and your connection.");
 		}
 		if (response.status === 401) throw new Error("GitLab didn't accept this token.");
+		if (response.status === 403 && send) {
+			throw new Error("This token can only read. To send from Vision, replace it in Settings with one that has the api scope.");
+		}
 		if (response.status === 403) throw new Error("This token is not allowed to read that. It needs the read_api scope.");
 		if (response.status === 404) throw new Error("not found");
 		if (!response.ok) throw new Error(`GitLab answered ${response.status}.`);
@@ -179,6 +241,62 @@ export default function gitlab(vision: VisionAPI): void {
 		}
 	}
 
+	// --- Reviewing ---
+
+	function target(ref: string): { conn: Connection; project: string; iid: number; key: string } {
+		if (!connection) throw new Error("GitLab is not connected. Add a token in Settings.");
+		const parsed = parseMergeRequest(ref);
+		if (!parsed) throw new Error("That binding names no project. Bind the merge request again from its link.");
+		return { conn: connection, ...parsed, key: ref.toLowerCase() };
+	}
+
+	/** A merge request's discussions in the order GitLab lists them, each with its lines, its notes and its draft. */
+	async function threads(ref: string) {
+		const { conn, project, iid, key } = target(ref);
+		const base = mrPath(project, iid);
+		const [mr, discussions, diffs, approvals] = await Promise.all([
+			fetchMergeRequest(conn, project, iid),
+			call<Discussion[]>(conn, `${base}/discussions?per_page=100`),
+			call<{ new_path: string; old_path: string; diff: string }[]>(conn, `${base}/diffs?per_page=100`).catch(() => []),
+			call<{ approved_by?: { user?: { id?: number } }[] }>(conn, `${base}/approvals`).catch(() => ({ approved_by: [] })),
+		]);
+		const approved = (approvals.approved_by ?? []).some((entry) => entry.user?.id === conn.user.id);
+		const drafts = state.drafts?.[key] ?? {};
+		const list = discussions
+			.map((discussion) => ({ discussion, notes: discussion.notes.filter((note) => !note.system) }))
+			.filter(({ notes }) => notes.length > 0)
+			.map(({ discussion, notes }) => {
+				const first = notes[0] as Note;
+				const last = notes[notes.length - 1] as Note;
+				const position = first.position ?? null;
+				const file = position?.new_path ?? position?.old_path ?? null;
+				const line = position?.new_line ?? position?.old_line ?? null;
+				const diff = file ? diffs.find((entry) => entry.new_path === file || entry.old_path === file)?.diff : undefined;
+				const resolvable = notes.some((note) => note.resolvable);
+				const resolved = resolvable && notes.filter((note) => note.resolvable).every((note) => note.resolved);
+				const draft = drafts[discussion.id] ?? null;
+				const status = resolved ? "resolved" : draft ? "draft" : last.author.id === conn.user.id ? "replied" : "needs-reply";
+				return {
+					id: discussion.id,
+					resolvable,
+					resolved,
+					status,
+					file,
+					line,
+					hunk: diff && position ? hunkAround(diff, { new: position.new_line, old: position.old_line }) : [],
+					notes: notes.map((note) => ({
+						id: note.id,
+						who: note.author.id === conn.user.id ? "You" : note.author.name,
+						mine: note.author.id === conn.user.id,
+						body: note.body,
+						at: note.created_at ?? "",
+					})),
+					draft,
+				};
+			});
+		return { ref, iid: mr.iid, title: mr.title, state: mr.state, label: labelFor(mr), url: mr.web_url ?? null, approved, threads: list };
+	}
+
 	const every = Number(process.env.VISION_GITLAB_POLL_MS ?? 30_000);
 	const timer = setInterval(() => void poll().catch(() => undefined), every);
 	timer.unref();
@@ -221,6 +339,55 @@ export default function gitlab(vision: VisionAPI): void {
 		return status();
 	});
 	vision.registerMethod("gitlab.poll", () => poll());
+
+	vision.registerMethod("gitlab.threads", (p) => threads(param(p, "ref")));
+	vision.registerMethod("gitlab.saveDraft", (p) => {
+		const { key } = target(param(p, "ref"));
+		const discussion = param(p, "discussion");
+		const text = typeof p.text === "string" ? p.text : "";
+		if (!discussion) throw new Error('"discussion" is missing.');
+		const drafts = (state.drafts ??= {});
+		drafts[key] ??= {};
+		if (text.trim()) drafts[key][discussion] = { text, by: param(p, "by") || "you", at: new Date().toISOString() };
+		else delete drafts[key][discussion];
+		saveJson(stateFile, state);
+		return { saved: Boolean(text.trim()) };
+	});
+	// The three calls below are the only ones that change anything on GitLab. Each is one button the engineer presses.
+	vision.registerMethod("gitlab.reply", async (p) => {
+		const ref = param(p, "ref");
+		const { conn, project, iid, key } = target(ref);
+		const discussion = param(p, "discussion");
+		const text = param(p, "text");
+		if (!discussion || !text) throw new Error("There is nothing to send.");
+		await call(conn, `${mrPath(project, iid)}/discussions/${encodeURIComponent(discussion)}/notes`, { method: "POST", body: { body: text } });
+		delete state.drafts?.[key]?.[discussion];
+		saveJson(stateFile, state);
+		await poll().catch(() => undefined);
+		return threads(ref);
+	});
+	vision.registerMethod("gitlab.setResolved", async (p) => {
+		const ref = param(p, "ref");
+		const { conn, project, iid } = target(ref);
+		const discussion = param(p, "discussion");
+		if (!discussion) throw new Error('"discussion" is missing.');
+		await call(conn, `${mrPath(project, iid)}/discussions/${encodeURIComponent(discussion)}?resolved=${p.resolved === false ? "false" : "true"}`, { method: "PUT" });
+		return threads(ref);
+	});
+	vision.registerMethod("gitlab.approve", async (p) => {
+		const ref = param(p, "ref");
+		const { conn, project, iid } = target(ref);
+		await call(conn, `${mrPath(project, iid)}/approve`, { method: "POST" });
+		await poll().catch(() => undefined);
+		return threads(ref);
+	});
+	vision.registerMethod("gitlab.unapprove", async (p) => {
+		const ref = param(p, "ref");
+		const { conn, project, iid } = target(ref);
+		await call(conn, `${mrPath(project, iid)}/unapprove`, { method: "POST" });
+		await poll().catch(() => undefined);
+		return threads(ref);
+	});
 	vision.registerMethod("gitlab.resolve", async (p) => {
 		if (!connection) throw new Error("GitLab is not connected. Add a token in Settings.");
 		const parsed = parseMergeRequest(param(p, "text"));

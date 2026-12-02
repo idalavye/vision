@@ -16,6 +16,9 @@
 
 ![Vision's Home: the chat in the centre, your tasks in a rail on the right](docs/images/home.png)
 
+Review a merge request thread by thread: the lines, what was said, a reply you write or let Vision draft, and a Send
+button that is the only thing that posts.
+
 A **task** is the core item: it has a unique id (`T-14`) and binds a Jira issue, GitLab merge requests, Slack threads
 and coding-agent sessions. Events on anything bound flow into the task, in order. Vision drafts; nothing is sent until
 you send it.

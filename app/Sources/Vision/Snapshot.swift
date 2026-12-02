@@ -62,7 +62,7 @@ enum Snapshotter {
             }
 
             let firstWaiting = model.waiting.first?.id ?? model.tasks.first?.id
-            var screens: [(String, AppModel.Route)] = [("home", .home), ("tasks", .tasks), ("sessions", .sessions), ("watching", .watching), ("setup", .setup), ("chat", .chat)]
+            var screens: [(String, AppModel.Route)] = [("home", .home), ("tasks", .tasks), ("sessions", .sessions), ("watching", .watching), ("setup", .setup), ("chat", .chat), ("review", .review("T-6", MRReview.sample.ref))]
             if let firstWaiting { screens.insert(("task", .task(firstWaiting)), at: 1) }
             model.chat = [
                 ChatMessage(role: .user, text: "What is a sane backoff for queue retries?"),
@@ -70,6 +70,8 @@ enum Snapshotter {
                 ChatMessage(role: .user, text: "And for T-3?"),
                 ChatMessage(role: .assistant, text: "Thinking", pending: true),
             ]
+            model.review = .sample
+            model.reviewThread = MRReview.sample.threads.first?.id
             for (name, route) in screens {
                 if case .task(let id) = route { await model.open(id) } else { model.route = route }
                 try? await Task.sleep(for: .milliseconds(500))

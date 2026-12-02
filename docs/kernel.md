@@ -114,6 +114,9 @@ concurrently and each reply carries its request's `id`.
 | `gitlab.status`, `slack.status` | gitlab, slack | Whether it is connected, as whom, and how much it follows. |
 | `gitlab.resolve`, `slack.resolve` | gitlab, slack | Turns a pasted link or name into the ref to bind, `{ ref, label }`, after checking it exists. |
 | `gitlab.poll`, `slack.poll` | gitlab, slack | Reads once now instead of waiting for the next round. |
+| `gitlab.threads` | gitlab | A merge request's discussions in order, each with its lines, its notes and its draft reply. |
+| `gitlab.saveDraft` | gitlab | Keeps a reply beside a thread without sending it; empty text discards it. |
+| `gitlab.reply`, `gitlab.setResolved`, `gitlab.approve`, `gitlab.unapprove` | gitlab | The only calls that write to GitLab. Each is one button the engineer presses. |
 
 ### Notifications to the app
 

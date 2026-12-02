@@ -1,7 +1,8 @@
 # Connecting GitLab and Slack
 
-Both connect with a token you create, in **Settings → Tools**. Vision only reads: it never posts, comments, approves
-or changes anything. Tokens are kept in the macOS Keychain and handed to the core in memory.
+Both connect with a token you create, in **Settings → Tools**. Following is read-only. The only things Vision ever
+writes are the review actions on a GitLab merge request, and each of those is one button you press: nothing is sent,
+resolved or approved on its own. Tokens are kept in the macOS Keychain and handed to the core in memory.
 
 Neither needs a webhook or a public address. Vision asks each service what is new every 30 seconds, so it works from
 behind a firewall.
@@ -23,6 +24,18 @@ pipeline's verdict, merged or closed. A comment from someone else, or a failed p
 (or write `group/project!7`). Vision checks that it exists and binds it as `group/project!7`.
 
 Binding takes note of where the merge request stands and replays nothing; what happens after that flows in.
+
+**Review a merge request.** On the task, press **Threads** on the merge request's chip. Its discussions open in
+order: the lines each one is about, what was said, and a reply box.
+
+- **Previous** and **Next**, or **J** and **K**, step through the threads.
+- Write the reply yourself, or press **Draft with Vision**. **Ask for a revision** rewrites the draft from an
+  instruction ("shorter", "ask for a test"). A draft is kept beside its thread until you send or discard it.
+- **Send to GitLab** posts the reply to that thread. **Resolve thread** and **Approve** do what they say, and
+  **Revoke approval** takes an approval back.
+
+Those four buttons are the only things that write to GitLab, and they need a token with the **api** scope instead of
+read_api. With a read-only token they answer "This token can only read" and send nothing.
 
 ## Slack
 
@@ -81,7 +94,9 @@ A free GitLab account and a free Slack workspace are enough.
 
 ## Limits today
 
-- Read-only. Replying from Vision (a drafted comment you send with a button) is not built.
+- Slack is read-only: there is no replying to a thread from Vision.
+- Drafts come from Vision's own assistant. Handing a thread to the coding session that did the work is not built.
+- There is no "request changes", and no starting a new thread on a line: only replies to threads that exist.
 - Polling, every 30 seconds. Nothing arrives sooner than that.
 - Slack's channel rule is a word match, not a judgment: it does not yet ask the model whether a message is related.
 - A merge request is followed once a task binds it. Vision does not yet find the merge requests assigned to you on

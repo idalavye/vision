@@ -8,6 +8,8 @@ final class AppModel {
     enum Route: Hashable {
         case home, chat, tasks, sessions, watching, setup
         case task(String)
+        /// A merge request's review threads: the task it belongs to, and the binding's ref.
+        case review(String, String)
     }
 
     struct TestResult: Decodable, Sendable {
@@ -38,6 +40,11 @@ final class AppModel {
     /// The AI provider in use, and which providers have a key saved on this Mac.
     var activeProvider: String?
     var keyed: Set<String> = []
+    /// The merge request open for review, the thread selected in it, and what is happening to it.
+    var review: MRReview?
+    var reviewThread: String?
+    var reviewProblem: String?
+    var reviewBusy: String?
     /// The tools (GitLab, Slack) whose extension is connected right now.
     var toolsConnected: Set<String> = []
     /// False until the first-run setup has been finished or skipped.
@@ -296,6 +303,103 @@ final class AppModel {
         } catch {
             taskProblem = error.localizedDescription
         }
+    }
+
+    // MARK: - Review
+
+    func openReview(task: String, ref: String) async {
+        review = nil
+        reviewThread = nil
+        reviewProblem = nil
+        route = .review(task, ref)
+        await reloadReview()
+    }
+
+    private func apply(_ next: MRReview) {
+        review = next
+        if !next.threads.contains(where: { $0.id == reviewThread }) {
+            reviewThread = next.threads.first { $0.status == "needs-reply" }?.id ?? next.threads.first?.id
+        }
+    }
+
+    func reloadReview() async {
+        guard let core, case .review(_, let ref) = route else { return }
+        do {
+            apply(try await core.call("gitlab.threads", ["ref": .string(ref)]))
+        } catch {
+            reviewProblem = error.localizedDescription
+        }
+    }
+
+    /// J and K: the next or previous thread, in order.
+    func stepThread(_ delta: Int) {
+        guard let threads = review?.threads, let index = threads.firstIndex(where: { $0.id == reviewThread }) else { return }
+        let next = index + delta
+        if threads.indices.contains(next) { reviewThread = threads[next].id }
+    }
+
+    func saveDraft(thread: String, text: String, by: String) async {
+        guard let core, let ref = review?.ref else { return }
+        struct Saved: Decodable, Sendable { let saved: Bool }
+        do {
+            let _: Saved = try await core.call("gitlab.saveDraft", ["ref": .string(ref), "discussion": .string(thread), "text": .string(text), "by": .string(by)])
+            await reloadReview()
+        } catch {
+            reviewProblem = error.localizedDescription
+        }
+    }
+
+    /// Asks the assistant for a reply to this thread, or for a revision of the one in hand. It lands as a draft.
+    func draftReply(thread: MRThread, current: String, instruction: String?) async {
+        guard let core, let review else { return }
+        struct Answer: Decodable, Sendable { let text: String }
+        reviewProblem = nil
+        reviewBusy = instruction == nil ? "Drafting…" : "Revising…"
+        defer { reviewBusy = nil }
+        let said = thread.notes.map { "\($0.who): \($0.body)" }.joined(separator: "\n")
+        let lines = thread.hunk.map { "\($0.sign)\($0.text)" }.joined(separator: "\n")
+        var prompt = "Draft a reply for a GitLab merge request review thread. Merge request !\(review.iid): \(review.title). "
+        prompt += "The thread is on \(thread.place)."
+        if !lines.isEmpty { prompt += "\nThe lines:\n\(lines)" }
+        prompt += "\nThe thread so far (\"You\" is the engineer you are writing for):\n\(said)\n"
+        if let instruction {
+            prompt += "\nThe current draft:\n\(current)\n\nRevise it: \(instruction)\n"
+        }
+        prompt += "\nWrite only the reply's text, as the engineer would post it: short, specific, no greeting, no preamble, no quotation marks around it."
+        do {
+            let answer: Answer = try await core.call("chat.send", ["text": .string(prompt)])
+            await saveDraft(thread: thread.id, text: answer.text.trimmingCharacters(in: .whitespacesAndNewlines), by: "vision")
+        } catch {
+            reviewProblem = error.localizedDescription
+        }
+    }
+
+    private func reviewAction(_ label: String, _ method: String, _ params: [String: JSON]) async {
+        guard let core, let ref = review?.ref else { return }
+        reviewProblem = nil
+        reviewBusy = label
+        defer { reviewBusy = nil }
+        var all = params
+        all["ref"] = .string(ref)
+        do {
+            apply(try await core.call(method, all))
+            await refresh()
+        } catch {
+            reviewProblem = error.localizedDescription
+        }
+    }
+
+    /// Posts the reply to the thread on GitLab. Only the Send button calls this.
+    func sendReply(thread: MRThread, text: String) async {
+        await reviewAction("Sending…", "gitlab.reply", ["discussion": .string(thread.id), "text": .string(text.trimmingCharacters(in: .whitespacesAndNewlines))])
+    }
+
+    func setResolved(thread: MRThread, resolved: Bool) async {
+        await reviewAction(resolved ? "Resolving…" : "Reopening…", "gitlab.setResolved", ["discussion": .string(thread.id), "resolved": .bool(resolved)])
+    }
+
+    func approveReview(revoke: Bool = false) async {
+        await reviewAction(revoke ? "Revoking…" : "Approving…", revoke ? "gitlab.unapprove" : "gitlab.approve", [:])
     }
 
     func finishOnboarding() {
