@@ -11,6 +11,9 @@ enum Snapshotter {
         return URL(fileURLWithPath: arguments[flag + 1])
     }
 
+    /// Images the message box starts with in the pictures of attaching; empty in a real run.
+    static var attachments: [Attachment] = []
+
     /// The tool whose form a render of Settings shows open.
     static var openTool = "gitlab"
 
@@ -207,6 +210,7 @@ enum Snapshotter {
         // Last, because it writes into tasks the pictures above show as they were seeded.
         await unread(to: folder, model: model)
         await delete(to: folder, model: model)
+        await images(to: folder, model: model)
         try? FileManager.default.removeItem(at: scratch)
         NSApp.terminate(nil)
     }
@@ -327,7 +331,7 @@ enum Snapshotter {
         }
     }
 
-    private static func write(_ view: NSView, to file: URL, over backing: NSColor? = nil, appearance: NSAppearance? = nil) {
+    static func write(_ view: NSView, to file: URL, over backing: NSColor? = nil, appearance: NSAppearance? = nil) {
         view.layoutSubtreeIfNeeded()
         guard var bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: bitmap)

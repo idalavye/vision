@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { VisionAPI } from "../../api.js";
-import { Assistant } from "./assistant.js";
+import { Assistant, type Input } from "./assistant.js";
 import { type ActiveConnection, checkAddress, listModels, PROVIDERS, type ProviderId, testConnection } from "./connection.js";
+import { readImages } from "./images.js";
 
 /**
  * The chat assistant, on Pi Durable, talking to an OpenAI-compatible service. The app owns the saved settings and the
@@ -64,13 +65,21 @@ export default function assistant(vision: VisionAPI): void {
 	vision.registerMethod("chat.send", async (p) => {
 		if (!connection) throw new Error("No AI connection yet. Add one in Settings.");
 		const message = text(p, "text");
-		if (!message) throw new Error('"text" must be a non-empty string');
+		const images = readImages(p.images);
+		if (!message && images.length === 0) throw new Error('"text" must be a non-empty string');
+		const { model } = connection;
 		open ??= Assistant.open(join(vision.dataDir, "durable.sqlite"), connection);
+		const assistant = await open;
+		if (images.length > 0 && !(await assistant.takesImages())) {
+			throw new Error(`${model} can't read images. Send the message without them, or pick another model in Settings.`);
+		}
 		// The assistant has no tools yet, so what it knows about your tasks travels with the message: the list, whenever
 		// it differs from the one it was last given.
 		const board = taskBoard();
-		const content = board === lastBoard ? message : `${board}\n\nThe engineer says: ${message}`;
-		const answer = await (await open).ask(content, text(p, "requestId") || randomUUID());
+		const said = message ? `The engineer says: ${message}` : "The engineer sent this without any words.";
+		const words = board === lastBoard ? message : `${board}\n\n${said}`;
+		const content: Input = images.length === 0 ? words : [...(words ? [{ type: "text" as const, text: words }] : []), ...images];
+		const answer = await assistant.ask(content, text(p, "requestId") || randomUUID());
 		lastBoard = board;
 		return answer;
 	});

@@ -1,11 +1,19 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
+import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
 import { ANTHROPIC_MODELS } from "@earendil-works/pi-ai/providers/anthropic.models";
-import { AssistantEntry, createRegistry, Harness } from "@earendil-works/pi-durable";
+import { AssistantEntry, createRegistry, defineExtension, GenerationTask, Harness, hook } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { type ActiveConnection, PROVIDERS } from "./connection.js";
+import { hasImages, localModelSees, replayed } from "./images.js";
+
+/** A message to the assistant: words, or words and images. */
+export type Input = string | (TextContent | ImageContent)[];
+
+/** What a service says when it will not take a request's content. */
+const REFUSES_CONTENT = /\b(400|413|415|422)\b|image|vision|multi-?modal/i;
 
 const INSTRUCTIONS = [
 	"You are Vision, a desktop assistant for one software engineer.",
@@ -34,7 +42,7 @@ function providerFor(connection: ActiveConnection) {
 					provider: "anthropic",
 					baseUrl: connection.baseUrl,
 					reasoning: false,
-					input: ["text" as const],
+					input: ["text" as const, "image" as const],
 					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 					contextWindow: 200_000,
 					maxTokens: 16_000,
@@ -48,7 +56,9 @@ function providerFor(connection: ActiveConnection) {
 		provider: connection.providerId,
 		baseUrl: connection.baseUrl,
 		reasoning: false,
-		input: ["text" as const],
+		// An OpenAI-compatible service does not say what a model accepts, so images are sent and it answers for itself.
+		// Without "image" here pi-ai would quietly swap each one for a placeholder.
+		input: ["text" as const, "image" as const],
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		contextWindow: 128_000,
 		maxTokens: 8_192,
@@ -61,6 +71,12 @@ function providerFor(connection: ActiveConnection) {
  * shown, so a restart continues an unfinished answer instead of losing it.
  */
 export class Assistant {
+	/** Set once the service has refused a request over earlier images; they are left out from then on. */
+	private refusedHistory = false;
+	/** Whether the last request carried images from earlier messages. */
+	private carriedEarlier = false;
+	private seeing: Promise<boolean> | undefined;
+
 	private constructor(
 		private readonly harness: Awaited<ReturnType<typeof Harness.open>>,
 		private readonly connection: ActiveConnection,
@@ -70,12 +86,30 @@ export class Assistant {
 		const context = BACKGROUND_CONTEXT;
 		const models = createModels();
 		models.setProvider(providerFor(connection) as never);
+		const registry = createRegistry();
+		let assistant: Assistant | undefined;
+		registry.install(
+			defineExtension({
+				name: "vision.images",
+				hooks: [
+					hook(GenerationTask, {
+						beforeRequest: async ({ messages }) => {
+							if (!assistant) return undefined;
+							const blind = assistant.refusedHistory || (messages.some(hasImages) && !(await assistant.takesImages()));
+							const sent = replayed(messages, blind);
+							assistant.carriedEarlier = sent.carriesEarlier;
+							return { messages: sent.messages };
+						},
+					}),
+				],
+			}),
+		);
 		const harness = await Harness.open(
 			await openNodeSqliteStorage(file),
-			{ models, registry: createRegistry(), identity: { attribution: { name: "vision" } } as never },
+			{ models, registry, identity: { attribution: { name: "vision" } } as never },
 			context,
 		);
-		const assistant = new Assistant(harness, connection);
+		assistant = new Assistant(harness, connection);
 		// The root conversation remembers the model it was created with; point it at the one in use now.
 		const root = await harness.root(context, { agent: assistant.agent() } as never);
 		await root.configure(assistant.agent() as never, context);
@@ -88,14 +122,43 @@ export class Assistant {
 		return { model: { provider: this.connection.providerId, modelId: this.connection.model }, instructions: INSTRUCTIONS };
 	}
 
+	/**
+	 * Whether the model in use reads images, as far as anyone says: Anthropic from pi-ai's catalogue (a newer Claude
+	 * does), a local server through Ollama. For the rest only sending one tells.
+	 */
+	takesImages(): Promise<boolean> {
+		const { providerId, model } = this.connection;
+		this.seeing ??= (async () => {
+			if (providerId === "anthropic") return (ANTHROPIC_MODELS as Record<string, { input: string[] } | undefined>)[model]?.input.includes("image") ?? true;
+			if (providerId === "local") return (await localModelSees(this.connection)) ?? true;
+			return true;
+		})();
+		return this.seeing;
+	}
+
 	/** Sends one message to the root conversation and waits for the answer. `requestId` makes a retry idempotent. */
-	async ask(content: string, requestId: string): Promise<{ text: string; submissionId: string }> {
+	async ask(content: Input, requestId: string): Promise<{ text: string; submissionId: string }> {
 		const context = BACKGROUND_CONTEXT;
 		const root = await this.harness.root(context);
 		const submission = await root.submit({ type: "input", content, requestId }, context);
 		const settled = (await submission.wait(context)) as { status: string; type?: string; answer?: unknown; reason?: unknown };
 		if (settled.status !== "done" || settled.type !== "input") {
-			throw new Error(`The model did not answer: ${await this.failure(root, settled.reason ?? settled.status)}`);
+			const reason = await this.failure(root, settled.reason ?? settled.status);
+			const withImages = Array.isArray(content) && content.some((part) => part.type === "image");
+			if (REFUSES_CONTENT.test(reason)) {
+				if (withImages) {
+					throw new Error(`${this.connection.model} would not take this message with its images; it may not be able to read pictures. Send it without them, or pick another model in Settings. The service said: ${reason.slice(0, 300)}`);
+				}
+				// Images from earlier messages, perhaps read by another model, must not end the chat: try once without them.
+				if (this.carriedEarlier && !this.refusedHistory) {
+					this.refusedHistory = true;
+					return this.ask(content, `${requestId}:without-images`).catch((error) => {
+						this.refusedHistory = false;
+						throw error;
+					});
+				}
+			}
+			throw new Error(`The model did not answer: ${reason}`);
 		}
 		const entry = (await root.commit((tx) => tx.entry(AssistantEntry, settled.answer as never), context)) as
 			| { model?: { content?: { type: string; text?: string }[]; errorMessage?: string }[] }

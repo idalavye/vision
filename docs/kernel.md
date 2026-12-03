@@ -118,7 +118,7 @@ extension. `extensions.list` reports each extension with its `error`, methods, w
   vision.sqlite              tasks, bindings, events, asks, suggestions, what has been seen
   extensions/                your extensions (see extensions.md)
   extension-data/<id>/       one folder per extension, for its own files
-    assistant/durable.sqlite the chat assistant's Pi Durable store
+    assistant/durable.sqlite the chat assistant's Pi Durable store, images you sent included
     webhooks/token           the custom webhook token, mode 0600
     pi/link.json             port and token for pi sessions, mode 0600, only while Vision runs and is installed in pi
     pi/messages.json         the newest message each pi session sent, mode 0600
@@ -166,7 +166,7 @@ concurrently and each reply carries its request's `id`.
 | `connection.use` | assistant | Switches to `{ providerId, address, model, apiKey? }`. The key stays in memory. |
 | `connection.current` | assistant | `{ model }`, as `provider/modelId`, or null. |
 | `connection.clear` | assistant | Stops using the connection. |
-| `chat.send` | assistant | `{ text, requestId? }` → `{ text, submissionId }`. |
+| `chat.send` | assistant | `{ text, images?, requestId? }` → `{ text, submissionId }`. `images` is a list of `{ mimeType, data }`, the data in base64; `text` may be empty when there are images. See [Images in chat](#images-in-chat). |
 | `webhooks.info` | webhooks | `{ url, token }` for the custom webhook. |
 | `pi.status` | pi | `{ available, installed, outdated, path, connected, messages }`: whether Vision's extension is in pi, the ids of the sessions that can receive, and the newest message of each session that sent one. |
 | `pi.send` | pi | `{ sessionId, text, taskId? }` → `{ queued, tasks }`. Hands one prompt to a connected session and records it in the flow of `taskId` and of the tasks the session belongs to. An error means it was not recorded. |
@@ -207,6 +207,42 @@ Extensions may send their own with `vision.notify`.
 | `-32004` | No such task. |
 | `-32003` | `dev.seed` on a store that already has tasks. |
 | `-32000` | An extension's method threw. The message is the error's message. |
+
+## Images in chat
+
+You attach images to the message box (a button, a drop, or Cmd+V), under a task too. `chat.send` carries them, and
+the assistant hands them to the model as image content in the provider's own form: a base64 `image` block for
+Anthropic's Messages API, an `image_url` data URL for a custom endpoint or a local server.
+
+**Over JSON-RPC** an image is base64 inside the call, not a path to a file. There is then no temporary file to write
+with the right permissions and to clean up after a crash, and the core never opens a path it is handed. The price is a
+long line on stdin, which the limits bound.
+
+**Limits.** The core refuses, in a sentence, anything over them:
+
+- PNG, JPEG, GIF or WebP, and the bytes must be what `mimeType` says.
+- At most 5 images in a message, each at most 3 MB decoded (4 MB as base64).
+
+The app prepares each image before it is sent: at most 2000 pixels on its longer side, as a PNG, or as a JPEG when the
+PNG would pass 1 MB or the source was a JPEG. Encoding it again drops its metadata, such as a photo's location. Of an
+animation only the first frame is kept. The app takes files of the four types up to 40 MB, and the clipboard's TIFF.
+
+**Models that cannot read images** get a sentence saying so. For Anthropic, pi-ai's catalogue says what a model takes
+(a model newer than the catalogue is taken to read images). For a local server Vision asks Ollama's `/api/show` and
+refuses before anything is sent when the model has no `vision` capability; a server without that address, and every
+custom endpoint, is simply sent the image, and a refusal from it is reported with the service's own words. A server that
+accepts an image and silently ignores it cannot be detected.
+
+**History.** Images are part of the conversation, so Pi Durable writes their bytes, as base64, into
+`extension-data/assistant/durable.sqlite`, and sends them again with later messages. Nothing removes them from that
+file, deleting a task included. `vision.sqlite` holds none: a task's flow records only that images were attached, and
+the app shows their thumbnails, as in the free chat, only until it quits. What a request carries from earlier messages
+is trimmed each time, without changing what is stored:
+
+- Only the newest 20 images, and at most 20 MB of base64 in all.
+- None from a message that never got an answer, so one a service refused does not break every later message.
+- None when the model cannot read them. A service that refuses a text message because of earlier images (after you
+  switched models) is asked once more without them.
 
 ## Webhooks
 

@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { Store } from "./kernel/store.js";
+import { smokeImages } from "./smoke.images.js";
 import { smokeJira } from "./smoke.jira.js";
 import { smokePi } from "./smoke.pi.js";
 
@@ -1042,6 +1043,7 @@ try {
 		const { messages: _messages, system: _system, ...shape } = sawAnthropicBody;
 		check("the assistant is given the open tasks", JSON.stringify(sawAnthropicBody.messages).includes(`${demo.id} [waiting on them] Demo integrations`));
 		check("the request names the model and streams", sawAnthropicBody.model === "claude-opus-5-5" && sawAnthropicBody.stream === true, JSON.stringify(shape));
+		await smokeImages({ call, check, anthropicBody: () => sawAnthropicBody });
 	} finally {
 		fake.close();
 	}

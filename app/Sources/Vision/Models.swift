@@ -132,6 +132,7 @@ struct ChatMessage: Identifiable, Hashable {
     var role: Role
     var text: String
     var pending = false
+    var images: [Attachment] = []
 }
 
 enum Rel {

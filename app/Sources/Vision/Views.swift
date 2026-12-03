@@ -126,19 +126,24 @@ struct Composer: View {
     /// The roomier box on Home and in a free chat: larger type and two lines of space.
     var large = false
     var autofocus = false
-    var onSend: (String) -> Void
+    var onSend: (String, [Attachment]) -> Void
     @State private var text = ""
+    @State private var attached = Attached(images: Snapshotter.attachments)
+    @State private var dropping = false
     @FocusState private var focused: Bool
 
     private func send() {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        let images = attached.images
+        guard !trimmed.isEmpty || !images.isEmpty else { return }
         text = ""
-        onSend(trimmed)
+        attached = Attached()
+        onSend(trimmed, images)
     }
 
     var body: some View {
         VStack(spacing: large ? 8 : 4) {
+            if !attached.images.isEmpty { AttachmentStrip(attached: $attached) }
             HStack(alignment: large ? .top : .center, spacing: large ? 10 : 8) {
                 Text(">")
                     .font(.system(size: large ? 16 : 14, weight: .semibold, design: .monospaced))
@@ -150,6 +155,7 @@ struct Composer: View {
                     .lineLimit(large ? 2...6 : 1...4)
                     .focused($focused)
                     .onSubmit(send)
+                AttachButton(attached: $attached, size: large ? 34 : 28)
                 Button(action: send) {
                     Image(systemName: "arrow.up")
                         .font(.system(size: large ? 14 : 12, weight: .bold))
@@ -161,7 +167,11 @@ struct Composer: View {
                 .accessibilityLabel("Send")
             }
             HStack {
-                Text(hint)
+                if let problem = attached.problem {
+                    Text(problem).foregroundStyle(P.caution)
+                } else {
+                    Text(dropping ? "Drop to attach" : hint)
+                }
                 Spacer()
                 Text(model.modelName ?? "no model set").font(.system(size: 11, weight: .semibold, design: .monospaced))
             }
@@ -173,7 +183,8 @@ struct Composer: View {
         .padding(.top, large ? 16 : 8)
         .padding(.bottom, large ? 10 : 6)
         .background(P.bg, in: RoundedRectangle(cornerRadius: large ? 20 : P.Radius.xl))
-        .overlay(RoundedRectangle(cornerRadius: large ? 20 : P.Radius.xl).strokeBorder(focused ? P.primary : P.border))
+        .overlay(RoundedRectangle(cornerRadius: large ? 20 : P.Radius.xl).strokeBorder(focused || dropping ? P.primary : P.border, lineWidth: dropping ? 2 : 1))
+        .overlay(ImageIntake(attached: $attached, targeted: $dropping))
         .shadow(color: focused ? P.primary.opacity(0.18) : .black.opacity(0.12), radius: focused ? (large ? 12 : 7) : 6, y: 4)
         .animation(.easeOut(duration: 0.2), value: focused)
         .onAppear { if autofocus { focused = true } }
@@ -339,8 +350,8 @@ struct HomeView: View {
                 .transition(.blurFade)
             }
 
-            Composer(placeholder: chatting ? "Message Vision" : "Ask Vision, or say what you are working on", large: true, autofocus: true) { text in
-                Task { await model.send(text) }
+            Composer(placeholder: chatting ? "Message Vision" : "Ask Vision, or say what you are working on", large: true, autofocus: true) { text, images in
+                Task { await model.send(text, images: images) }
             }
             .frame(maxWidth: Self.column)
             .padding(.horizontal, 24)
@@ -679,8 +690,8 @@ struct TaskView: View {
                     if let problem = model.taskProblem {
                         Text(problem).font(.vMeta).foregroundStyle(P.caution).frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    Composer(placeholder: "Ask about \(task.id), or tell Vision what to change", large: true) { text in
-                        Task { await model.ask(about: task, text) }
+                    Composer(placeholder: "Ask about \(task.id), or tell Vision what to change", large: true) { text, images in
+                        Task { await model.ask(about: task, text, images: images) }
                     }
                 }
                 .frame(maxWidth: TaskView.column)
@@ -758,6 +769,7 @@ private struct FlowStep: View {
                 .accessibilityLabel("In reply to \(answers.who): \(answers.excerpt)")
             }
             Text(Rich.text(event.text, size: 15)).font(.system(size: 15)).lineSpacing(5)
+            if let images = model.taskImages[event.id] { SentImages(images: images) }
             if let thread { Text(thread.place).font(.vMono).foregroundStyle(P.textSecondary).lineLimit(1).truncationMode(.head) }
             if let project {
                 // The project's own name in the line; a GitLab group path on hover. A Jira project's name is shown whole.
@@ -1054,10 +1066,15 @@ private struct ChatBubble: View {
     var body: some View {
         switch message.role {
         case .user:
-            Text(message.text)
-                .font(.system(size: 15))
-                .padding(.horizontal, 14).padding(.vertical, 9)
-                .background(P.primaryLight, in: RoundedRectangle(cornerRadius: 14))
+            VStack(alignment: .trailing, spacing: 6) {
+                if !message.images.isEmpty { SentImages(images: message.images) }
+                if !message.text.isEmpty {
+                    Text(message.text)
+                        .font(.system(size: 15))
+                        .padding(.horizontal, 14).padding(.vertical, 9)
+                        .background(P.primaryLight, in: RoundedRectangle(cornerRadius: 14))
+                }
+            }
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 // Up out of the message box it was typed in.
                 .transition(.asymmetric(insertion: .offset(y: 28).combined(with: .opacity), removal: .opacity))
