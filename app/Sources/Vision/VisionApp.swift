@@ -18,6 +18,7 @@ struct VisionApp: App {
         .windowStyle(.hiddenTitleBar)
         .windowBackgroundDragBehavior(.enabled)
         .defaultSize(width: 1200, height: 760)
+        .commands { NewTaskCommands() }
     }
 }
 

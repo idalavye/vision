@@ -207,6 +207,7 @@ enum Snapshotter {
         // Last, because it writes into tasks the pictures above show as they were seeded.
         await unread(to: folder, model: model)
         await delete(to: folder, model: model)
+        await newTask(to: folder, model: model)
         try? FileManager.default.removeItem(at: scratch)
         NSApp.terminate(nil)
     }
@@ -302,6 +303,89 @@ enum Snapshotter {
             window.setContentSize(CGSize(width: 1200, height: 1100))
             try? await Task.sleep(for: .milliseconds(700))
             write(host.superview ?? host, to: folder.appendingPathComponent("delete-done-\(suffix).png"))
+        }
+    }
+
+    /// The "+" popover on its own, since a popover is a window of its own and the screen pictures cannot hold it; then
+    /// what Return makes of each kind of text, against the throwaway core. The resolved link is a made-up answer.
+    private static func newTask(to folder: URL, model: AppModel) async {
+        let connectedBefore = model.toolsConnected
+        defer { model.toolsConnected = connectedBefore }
+        let sample = NewTaskDraft.Found(kind: .jira, ref: "PAY-1312", label: "In Review", title: "Refund 500 on partial capture")
+        let answered: NewTaskDraft.Resolve = { _, _ in sample }
+        let states: [(name: String, text: String, connected: Set<String>)] = [
+            ("empty", "", []),
+            ("typed", "Write the on-call notes", []),
+            ("link", "https://yourteam.atlassian.net/browse/PAY-1312", ["jira"]),
+            ("plain", "PAY-1312", []),
+        ]
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let suffix = appearance == .aqua ? "light" : "dark"
+            for state in states {
+                model.toolsConnected = state.connected
+                let draft = NewTaskDraft(resolve: answered)
+                draft.text = state.text
+                let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 340, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
+                window.appearance = NSAppearance(named: appearance)
+                let popover = NSHostingView(rootView: NewTaskPopover(draft: draft) {})
+                window.contentView = popover
+                try? await Task.sleep(for: .milliseconds(600))
+                window.setContentSize(popover.fittingSize)
+                try? await Task.sleep(for: .milliseconds(100))
+                write(popover, to: folder.appendingPathComponent("new-task-\(state.name)-\(suffix).png"))
+            }
+        }
+
+        func check(_ ok: Bool, _ what: String) { print("new task: \(ok ? "ok" : "FAIL") \(what)") }
+
+        let kinds: [(String, BindingKind?)] = [
+            ("PAY-1312", .jira), ("https://yourteam.atlassian.net/browse/PAY-1312", .jira),
+            ("https://yourteam.atlassian.net/jira/boards/2?selectedIssue=PAY-1312", .jira),
+            ("https://gitlab.example.com/pay/api/-/merge_requests/482#note_1", .gitlab), ("pay/api!482", .gitlab),
+            ("https://team.slack.com/archives/C0123456/p1700000000000100", .slack),
+            ("Fix PAY-1312 rounding", nil), ("Ship it!", nil), ("#payments-eng", nil), ("https://example.com/notes", nil),
+        ]
+        check(kinds.allSatisfy { NewTaskDraft.kind(of: $0.0) == $0.1 }, "only a lone link or key is looked up, by the right tool")
+
+        model.toolsConnected = []
+        let empty = NewTaskDraft(resolve: answered)
+        empty.text = "  \n "
+        let nothing = await empty.plan()
+        check(nothing == nil, "an empty title makes nothing")
+
+        let off = NewTaskDraft(resolve: answered)
+        off.text = "PAY-1312"
+        let unconnected = await off.plan()
+        check(unconnected == .init(title: "PAY-1312") && off.lookup == .plain("Jira is not connected, so this will be a plain task."), "a key without its tool makes a plain task and says why")
+
+        // The app believes Jira is connected and the core knows it is not, so the real resolver fails without a network.
+        model.toolsConnected = ["jira"]
+        let failing = NewTaskDraft()
+        failing.text = "PAY-1312"
+        let failed = await failing.plan()
+        var why = ""
+        if case .plain(let sentence) = failing.lookup { why = sentence }
+        check(failed == .init(title: "PAY-1312") && why.hasPrefix("Jira is not connected."), "a failed lookup makes a plain task and passes on the reason")
+
+        let closed = NewTaskDraft(resolve: answered)
+        closed.text = "PAY-1312"
+        async let waiting = closed.plan()
+        await Task.yield()
+        closed.abandon()
+        let dropped = await waiting
+        check(dropped == nil, "closing during a lookup makes nothing")
+
+        let pasted = NewTaskDraft(resolve: answered)
+        pasted.text = "PAY-1312\n"
+        let bound = await pasted.plan()
+        check(bound == .init(title: sample.title, binding: sample), "Return during a lookup waits for it")
+
+        let count = model.tasks.count
+        if let bound {
+            await model.createTask(bound.title, binding: bound.binding)
+            let made = model.current
+            check(model.tasks.count == count + 1 && made?.title == sample.title && made?.state == .later && model.route == .task(made?.id ?? "")
+                && made?.bindings.map(\.ref) == ["PAY-1312"], "the task is created with its binding, in Later, and opened")
         }
     }
 
