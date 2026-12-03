@@ -8,6 +8,8 @@ short `- ` line per change. `scripts/bump-version.mjs` turns Unreleased into the
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-03
+
 - Vision tells you when a newer version is out, downloads it and checks it, and shows what changed after you install it.
 - Each waiting task says what it is waiting on you for.
 - Unread marks on tasks, a count on the Dock icon, and macOS notifications.
