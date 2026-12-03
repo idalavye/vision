@@ -41,4 +41,8 @@ kernel.rpc.on("dev.seed", () => {
 });
 
 kernel.log(`ready, data in ${dataDir}`);
+// The app is gone once stdin closes. A shutdown listener that hangs, or a timer an extension left running, must not
+// keep this core alive beside the next one on the same data folder: two cores would write every event twice.
+process.stdin.once("end", () => setTimeout(() => process.exit(0), 5_000).unref());
 await kernel.serve();
+process.exit(0);
