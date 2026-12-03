@@ -35,6 +35,7 @@ struct RootView: View {
             .modifier(HomeArrival())
         }
         .modifier(HomeFlightLayer())
+        .modifier(UpdateSheets())
         .background(P.bg)
         .background(TitleBarChrome())
         .foregroundStyle(P.text)
@@ -59,6 +60,7 @@ private struct NavButtonStyle: ButtonStyle {
 
 private struct TitleBar: View {
     @Environment(AppModel.self) private var model
+    @Environment(UpdateCenter.self) private var updates
 
     private var title: String {
         guard model.onboarded else { return "Welcome to Vision" }
@@ -80,12 +82,14 @@ private struct TitleBar: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(P.textSecondary)
                 .lineLimit(1)
-                .padding(.horizontal, 330)
+                // Alike on both sides, so the title stays centred when the update mark joins the right-hand buttons.
+                .padding(.horizontal, updates.offered == nil ? 330 : 354)
             if model.onboarded {
                 HStack(spacing: 2) {
                     HistoryButtons().buttonStyle(NavButtonStyle())
                     HomeButton()
                     Spacer()
+                    UpdateMarker().buttonStyle(NavButtonStyle())
                     NewTaskButton().buttonStyle(NavButtonStyle())
                     Button("Tasks \(model.openCount)") { model.route = .tasks }.buttonStyle(NavButtonStyle(current: model.route == .tasks))
                     Button("Sessions \(model.sessions.count)") { model.route = .sessions }.buttonStyle(NavButtonStyle(current: model.route == .sessions))

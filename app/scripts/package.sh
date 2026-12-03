@@ -36,6 +36,8 @@ say "building the app"
 swift build -c release --arch arm64 --package-path app >&2
 cp "$(swift build -c release --arch arm64 --package-path app --show-bin-path)/Vision" "$APP/Contents/MacOS/Vision"
 cp "$NODE_BIN" "$APP/Contents/Helpers/node"
+# "What's new" reads it, offline.
+cp CHANGELOG.md "$APP/Contents/Resources/CHANGELOG.md"
 chmod 755 "$APP/Contents/Helpers/node"
 [ -f app/Resources/AppIcon.icns ] && cp app/Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 

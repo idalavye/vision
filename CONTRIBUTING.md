@@ -37,6 +37,7 @@ cd app && open --env VISION_DATA_DIR="$PWD/.build/sample-data" "$(./scripts/bund
 |---|---|
 | Anything in `core/` | `npm run build && npm run smoke` in `core/`. Every line must say `ok`. |
 | Anything in `app/` | `swift build` with no warnings, then the snapshots below. |
+| Updating (`Update*.swift`, `Changelog.swift`) | `swift build` in `app/`, then `node --test scripts/tests/*.test.mjs`, which drives the built app against a stand-in server. |
 | Anything in `scripts/` or the packaging | `node --test scripts/tests/*.test.mjs`, then `app/scripts/package.sh` and open the bundle it prints. |
 
 The app renders every screen to a PNG, light and dark, without touching the display or your data:
@@ -83,6 +84,9 @@ Home's water rings, and everything respects Reduce Motion.
 session, source.
 
 ## Commits and pull requests
+
+A change the person using Vision can notice adds one line under "Unreleased" in [CHANGELOG.md](CHANGELOG.md), in
+their words. The app shows it, and a release is refused without it.
 
 One change per pull request, with the reason in the description. Say how you checked it: the smoke output, and which
 snapshots you looked at. If the change is visible, attach the before and after pictures.

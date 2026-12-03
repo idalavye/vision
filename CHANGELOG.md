@@ -1,0 +1,49 @@
+# Changelog
+
+What changed in Vision, for the person using it. The app shows this file under "What's new", and the release workflow
+puts a version's section into its GitHub release.
+
+Keep the shape: `## Unreleased` first, then one `## X.Y.Z - YYYY-MM-DD` section per version, newest first, with one
+short `- ` line per change. `scripts/bump-version.mjs` turns Unreleased into the new version's section.
+
+## Unreleased
+
+- Vision tells you when a newer version is out, downloads it and checks it, and shows what changed after you install it.
+- Each waiting task says what it is waiting on you for.
+- Unread marks on tasks, a count on the Dock icon, and macOS notifications.
+- Jira: connect it in Settings to see the status, comments, assignee, priority and due date of the issues your tasks bind.
+- GitLab can send Vision events the moment they happen, through a webhook, beside the regular checks.
+- Tasks suggest the open merge requests for their Jira issue.
+- GitLab events show their repository and thread, and a reply opens that thread.
+- Send a prompt to a running pi session from Vision, and let it message you back.
+- Start a task with "+" or Command-N, from a title or a pasted merge request, issue or Slack link.
+- Delete a task.
+- Attach images to a chat message.
+- The assistant can change a task's state, and only says it did something when it did.
+- Back and forward in the title bar, and Vision's mark takes you Home.
+- Clicking an activity opens its task on that activity.
+- The notch opens when you rest the pointer on it.
+- Choose a light or dark appearance, or follow macOS.
+- The newest messages and events stay readable above the message box.
+- A custom or local AI service that needs no key works without one.
+- Fixed: a Keychain question no longer leaves the window empty, and quitting no longer leaves the core running.
+- The disk image opens to a drag-to-Applications window.
+
+## 0.1.2 - 2026-12-02
+
+- Review a merge request's threads in Vision: read them in order, draft replies, send them, resolve and approve.
+- The assistant can write or revise a reply draft. Nothing is sent until you press the button.
+
+## 0.1.1 - 2026-12-02
+
+- GitLab: comments, approvals, new commits and pipelines of bound merge requests flow into their tasks.
+- Slack: a task can follow a thread, or a channel when a message is about it.
+- The assistant sees your open tasks.
+
+## 0.1.0 - 2026-12-02
+
+- Tasks that bind a Jira issue, merge requests, Slack threads and coding-agent sessions.
+- A notch that shows what is waiting on you.
+- Chat with Anthropic or any OpenAI-compatible service, with your key kept in the Keychain.
+- Your pi sessions are listed and bound to tasks by their names.
+- Webhooks and your own extensions can write into tasks.

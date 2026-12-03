@@ -63,6 +63,7 @@ enum SystemNotifications {
         var info: [String: Any] = [:]
         if let task = notice.task { info["task"] = task }
         if let event = notice.event { info["event"] = event }
+        if let update = notice.update { info["update"] = update }
         content.userInfo = info
         try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
@@ -84,7 +85,11 @@ private final class NotificationClicks: NSObject, UNUserNotificationCenterDelega
             let info = response.notification.request.content.userInfo
             let task = info["task"] as? String
             let event = info["event"] as? Int
-            Task { @MainActor in AppModel.shared.openFromNotification(task: task, event: event) }
+            if info["update"] != nil {
+                Task { @MainActor in UpdateCenter.shared.openFromNotification() }
+            } else {
+                Task { @MainActor in AppModel.shared.openFromNotification(task: task, event: event) }
+            }
         }
         completionHandler()
     }
@@ -128,6 +133,8 @@ struct Notice: Equatable, Sendable {
     var title: String
     var subtitle: String
     var body: String
+    /// The version a notification about an update is for; clicking it opens that sheet.
+    var update: String?
 
     /// More tasks than this with news at once become one notification.
     static let mostTasks = 3

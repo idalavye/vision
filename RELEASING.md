@@ -52,11 +52,33 @@ Tek bir sürüm numarası var; uygulamayı ve çekirdeği birlikte kapsar ve `co
 
 1. Karar: `node scripts/bump-version.mjs --check`. Son `v*` etiketinden beri `app/` ya da `core/` altında (belgeler ve testler hariç) bir şey değişmediyse "no release" der. İlk sürümde numarayı değiştirmez, `core/package.json`'daki sürümü yayınlar.
 2. Yükselt: `node scripts/bump-version.mjs` (patch). Daha büyük adım için `--minor` ya da `--major`.
+   Aynı komut `CHANGELOG.md`'deki `## Unreleased` bölümünü `## X.Y.Z - tarih` bölümüne çevirir ve üstte boş bir `## Unreleased` bırakır. Bölüm boşsa hiçbir şey yazmadan durur (`--check` de): önce ne değiştiğini yaz (aşağıda "Sürüm notları").
 3. Commit et ve etiketle: `git commit -am "chore: bump version to X.Y.Z"`, sonra `git tag vX.Y.Z`.
 4. Önce dalı push et: `git push origin main`. Sonra etiketi **tek başına** push et: `git push origin vX.Y.Z`. **Etiketin push'u sürümün kendisidir.** (Puddle'da dal ile etiketi tek komutta push etmek koşuyu başlatmamıştı; o yüzden ikiye böl.)
-5. Koşuyu **Actions** sekmesinden izle. Sırası: koruma (etiket ve secret'lar) → betik testleri ve çekirdeğin smoke testi → sertifikayı geçici anahtar zincirine alma → paketleme, imza, notarization, staple → denetim → yayın. İmza, notarization ve staple denetimleri geçmeden hiçbir şey yayınlanmaz.
+5. Koşuyu **Actions** sekmesinden izle. Sırası: koruma (etiket, `CHANGELOG.md` bölümü ve secret'lar) → betik testleri ve çekirdeğin smoke testi → sertifikayı geçici anahtar zincirine alma → paketleme, imza, notarization, staple → denetim → paketlenen uygulamanın güncelleme denetimini yerel bir taklit sunucuya karşı sınama → yayın. İmza, notarization ve staple denetimleri geçmeden hiçbir şey yayınlanmaz.
 
 Koşu bir dakika içinde görünmezse uzak etiketi silip yeniden push et: `git push origin :refs/tags/vX.Y.Z`, sonra `git push origin vX.Y.Z`.
+
+### Sürüm notları
+
+Notların tek kaynağı depo kökündeki `CHANGELOG.md`'dir. Biçimi sabittir, çünkü hem betikler hem uygulama okur:
+
+```
+## Unreleased
+
+- Uygulamayı kullanan kişi için yazılmış kısa bir satır.
+
+## 0.1.2 - 2026-12-02
+
+- …
+```
+
+- Kullanıcının fark edeceği her değişiklik, yapıldığı sırada `## Unreleased` altına tek satır olarak (İngilizce, `- ` ile) yazılır. En yeni sürüm en üsttedir.
+- İş akışı o sürümün satırlarını GitHub release'inin açıklamasına koyar; GitHub'ın "Full Changelog" bağlantısı altında kalır. Uygulama "güncelleme var" penceresinde bu açıklamayı, bağlantıdan önceki kısmıyla gösterir.
+- `package.sh` dosyayı uygulamanın içine kopyalar; kurulumdan sonraki "What's new" penceresi internetsiz çalışır.
+- Bir sürümün notlarını görmek için: `node scripts/changelog.mjs --notes X.Y.Z`.
+
+Release adlarını değiştirme: uygulama güncellemeyi `vX.Y.Z` etiketinden, `Vision-X.Y.Z-arm64.dmg` ve `SHA256SUMS.txt` dosya adlarından tanır. Pre-release işaretli ya da `-beta` gibi ekli etiketli release'ler kimseye önerilmez.
 
 ## 5. Her Mac'te ilk kurulum
 
@@ -65,7 +87,7 @@ Koşu bir dakika içinde görünmezse uzak etiketi silip yeniden push et: `git p
 3. AI anahtarını ilk kaydettiğinde ya da okuduğunda macOS Keychain için sorarsa **Always Allow**'u seç. Sonraki sürümler aynı imzayı taşıdığı için yeniden sormaz.
 4. Verilerin `~/.vision` klasöründedir ve sürümler arasında yerinde kalır.
 
-Yeni sürüm çıktığında aynı adımlarla üzerine kurarsın; Vision kendini güncellemez (bölüm 8).
+Yeni sürüm çıktığında Vision haber verir (üst çubukta küçük bir ok ve bir macOS bildirimi). **Download** diski İndirilenler klasörüne indirir, `SHA256SUMS.txt` ile karşılaştırır ve açar; Vision'dan çıkıp yenisini Applications'a sürüklersin. Vision kendi üzerine kurmaz (bölüm 8). Ayrıntılar: [docs/updates.md](docs/updates.md).
 
 ## 6. Paketi kendi Mac'inde denemek
 
@@ -90,13 +112,13 @@ Uygulama ikonu `app/Resources/AppIcon.icns` dosyasıdır ve uygulamanın kendi �
 
 ## 7. Sorun giderme
 
-- **Koruma adımı başarısız:** ya etiket `core/package.json` sürümüyle uyuşmuyor ya da bir secret eksik; hangisi olduğunu adıyla yazar.
+- **Koruma adımı başarısız:** ya etiket `core/package.json` sürümüyle uyuşmuyor, ya `CHANGELOG.md`'de o sürümün satırı yok, ya da bir secret eksik; hangisi olduğunu adıyla yazar.
 - **Notarization reddedildi:** koşu kaydında Apple'ın günlüğü yazılır. Neredeyse her zaman yanlış uygulamaya özel parola ya da Team ID'dir; imzasız kalmış bir ikili dosya da olabilir (günlük yolunu söyler).
 - **Başarısız koşu:** hiçbir şey yayınlanmamıştır. Nedeni düzelt, etiketi sil (`git tag -d vX.Y.Z && git push origin :refs/tags/vX.Y.Z`), yeniden etiketle ve etiketi tek başına push et. Yarıda kalmış bir taslak release, releases sayfasından elle silinir.
 
 ## 8. Puddle Desktop'tan farkları
 
 - **Aynı depoda yayınlanır.** Puddle'ın kaynağı özel olduğu için ayrı bir açık depoya yayınlıyordu; Vision'ın deposu açık, ayrı depo ve `RELEASES_TOKEN` yok.
-- **Otomatik güncelleme yok.** Puddle kurulu kopyaları kendisi günceller; Vision'da henüz bu yok, yeni sürümü releases sayfasından indirirsin.
+- **Yerinde güncelleme yok.** Puddle kurulu kopyaları kendisi günceller; Vision yalnızca haber verir, diski indirip doğrular ve açar. Sürüklemeyi sen yaparsın.
 - **electron-builder yok.** İmza ve notarization doğrudan `codesign` ve `notarytool` ile `app/scripts/package.sh` içinde yapılır.
 - **Uygulama kimliği `com.idalavye.vision`.** İlk sürümden sonra değiştirme: Keychain izinleri ve macOS'un uygulamayı tanıması buna bağlıdır. Değiştireceksen ilk sürümden önce `app/scripts/package.sh` içinde değiştir.

@@ -5,6 +5,7 @@
  *   node scripts/release-guard.mjs --tag "$GITHUB_REF_NAME" --require-secrets
  *
  * - The pushed tag must be `v<core/package.json version>`. Any other tag, or an empty ref, fails.
+ * - CHANGELOG.md must say something about that version: it becomes the release's notes.
  * - With --require-secrets, every secret the release needs must be set. It names the missing ones and never prints
  *   a value.
  *
@@ -13,6 +14,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { notesFor } from "./changelog.mjs";
 
 /** The five secrets the workflow reads; RELEASING.md lists the same names. */
 export const REQUIRED_SECRETS = ["CSC_LINK", "CSC_KEY_PASSWORD", "APPLE_ID", "APPLE_APP_SPECIFIC_PASSWORD", "APPLE_TEAM_ID"];
@@ -36,6 +38,9 @@ function main(argv) {
 	const problems = [];
 	const tag = checkTag(ref, version);
 	if (!tag.ok) problems.push(tag.message);
+	if (!notesFor(readFileSync(join(here, "..", "CHANGELOG.md"), "utf8"), version)) {
+		problems.push(`CHANGELOG.md has no lines for version ${version}`);
+	}
 	if (argv.includes("--require-secrets")) {
 		for (const name of missingSecrets(process.env)) problems.push(`secret ${name} is empty or not set`);
 	}

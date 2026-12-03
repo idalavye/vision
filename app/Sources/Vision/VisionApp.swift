@@ -5,7 +5,10 @@ import SwiftUI
 struct VisionApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
-    init() { Snapshotter.isolate() }
+    init() {
+        UpdateCommand.runIfAsked()
+        Snapshotter.isolate()
+    }
 
     var body: some Scene {
         WindowGroup("Vision", id: "main") {
@@ -54,6 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         let model = AppModel.shared
         showNotch(Settings.flag("notch.enabled", default: true))
+        UpdateCenter.shared.start()
         model.onNotchToggle = { [weak self] on in self?.showNotch(on) }
     }
 

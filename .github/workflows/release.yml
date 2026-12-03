@@ -74,14 +74,21 @@ jobs:
           xcrun stapler validate "Vision-$VERSION-arm64.dmg"
           shasum -a 256 -c SHA256SUMS.txt
 
+      - name: Test the update check of the packaged app against a stand-in server
+        env:
+          VISION_BINARY: ${{ github.workspace }}/app/.build/release-out/Vision.app/Contents/MacOS/Vision
+        run: node --test scripts/tests/updates.test.mjs
+
       - name: Publish the release
         working-directory: app/.build/release-out
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
+          # This version's lines from CHANGELOG.md; GitHub's "Full Changelog" link follows them.
+          node "$GITHUB_WORKSPACE/scripts/changelog.mjs" --notes "$VERSION" > notes.md
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-            --title "Vision $VERSION" --generate-notes \
+            --title "Vision $VERSION" --notes-file notes.md --generate-notes \
             "Vision-$VERSION-arm64.dmg" "Vision-$VERSION-arm64.zip" SHA256SUMS.txt
           gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest
 
