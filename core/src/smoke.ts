@@ -93,6 +93,24 @@ function suggestRoute(path: string, query: URLSearchParams, reply: (status: numb
 
 let sawAnthropicKey = "";
 let sawAnthropicBody: Record<string, unknown> = {};
+let sawTools: string[] = [];
+/**
+ * What a stand-in model does with a request: asked to close or reopen a task it calls the tool it was offered, and
+ * given the tool's result it repeats it, so a check can read what the tool said.
+ */
+function modelMove(body: { messages?: { role?: string; content?: unknown }[] }): { call?: { id: string; state: string }; said?: string } {
+	// A request may end in a message that only carries settings; what was said is the one before it.
+	const last = body.messages?.filter((message) => message.role !== "system").at(-1);
+	const text = JSON.stringify(last?.content ?? "");
+	const results = Array.isArray(last?.content) ? (last.content as { type?: string; content?: unknown }[]).filter((part) => part.type === "tool_result") : [];
+	if (last?.role === "tool" || results.length > 0) {
+		const said = last?.role === "tool" ? last.content : results[0]?.content;
+		const words = typeof said === "string" ? said : ((said as { text?: string }[] | undefined) ?? []).map((part) => part.text ?? "").join("");
+		return { said: `The tool said: ${words}` };
+	}
+	const asked = /(Close|Reopen) (T-\d+)/.exec(text);
+	return asked ? { call: { id: asked[2] as string, state: asked[1] === "Close" ? "done" : "waiting" } } : {};
+}
 const fake = createServer((request, response) => {
 	const reply = (status: number, body: unknown) => response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(body));
 	const url = new URL(request.url ?? "/", "http://stand-in");
@@ -171,6 +189,24 @@ const fake = createServer((request, response) => {
 				const event = (type: string, data: object) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
 				response.writeHead(200, { "Content-Type": "text/event-stream" });
 				response.write(event("message_start", { message: { id: "msg_1", type: "message", role: "assistant", model: sawAnthropicBody.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 12, output_tokens: 1 } } }));
+				sawTools = ((sawAnthropicBody.tools as { name: string }[] | undefined) ?? []).map((tool) => tool.name);
+				const move = modelMove(sawAnthropicBody);
+				if (move.call) {
+					response.write(event("content_block_start", { index: 0, content_block: { type: "tool_use", id: `toolu_${Date.now()}`, name: "set_task_state", input: {} } }));
+					response.write(event("content_block_delta", { index: 0, delta: { type: "input_json_delta", partial_json: JSON.stringify(move.call) } }));
+					response.write(event("content_block_stop", { index: 0 }));
+					response.write(event("message_delta", { delta: { stop_reason: "tool_use", stop_sequence: null }, usage: { output_tokens: 9 } }));
+					response.end(event("message_stop", {}));
+					return;
+				}
+				if (move.said) {
+					response.write(event("content_block_start", { index: 0, content_block: { type: "text", text: "" } }));
+					response.write(event("content_block_delta", { index: 0, delta: { type: "text_delta", text: move.said } }));
+					response.write(event("content_block_stop", { index: 0 }));
+					response.write(event("message_delta", { delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 9 } }));
+					response.end(event("message_stop", {}));
+					return;
+				}
 				response.write(event("content_block_start", { index: 0, content_block: { type: "text", text: "" } }));
 				response.write(event("content_block_delta", { index: 0, delta: { type: "text_delta", text: "Claude here: " } }));
 				response.write(event("content_block_delta", { index: 0, delta: { type: "text_delta", text: "three tasks wait." } }));
@@ -194,7 +230,9 @@ const fake = createServer((request, response) => {
 		let body = "";
 		request.on("data", (chunk) => (body += chunk));
 		request.on("end", () => {
-			sawModel = (JSON.parse(body) as { model?: string }).model ?? "";
+			const asked = JSON.parse(body) as { model?: string; tools?: { function?: { name?: string } }[]; messages?: { role?: string; content?: unknown }[] };
+			sawModel = asked.model ?? "";
+			sawTools = (asked.tools ?? []).map((tool) => tool.function?.name ?? "");
 			if (sawModel === "team-broken") {
 				response.writeHead(500, { "Content-Type": "application/json" }).end(JSON.stringify({ error: { message: "The gateway fell over." } }));
 				return;
@@ -202,6 +240,19 @@ const fake = createServer((request, response) => {
 			response.writeHead(200, { "Content-Type": "text/event-stream" });
 			const chunk = (delta: object, finish: string | null) =>
 				`data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 1, model: sawModel, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+			const move = modelMove(asked);
+			if (move.call) {
+				response.write(chunk({ role: "assistant", tool_calls: [{ index: 0, id: `call_${Date.now()}`, type: "function", function: { name: "set_task_state", arguments: JSON.stringify(move.call) } }] }, null));
+				response.write(chunk({}, "tool_calls"));
+				response.end("data: [DONE]\n\n");
+				return;
+			}
+			if (move.said) {
+				response.write(chunk({ role: "assistant", content: move.said }, null));
+				response.write(chunk({}, "stop"));
+				response.end("data: [DONE]\n\n");
+				return;
+			}
 			response.write(chunk({ role: "assistant", content: "Three tasks " }, null));
 			response.write(chunk({ content: "are waiting." }, null));
 			response.write(chunk({}, "stop"));
@@ -219,6 +270,8 @@ mkdirSync(join(dataDir, "extensions"));
 writeFileSync(
 	join(dataDir, "extensions", "echo.ts"),
 	`export default function (vision: any) {
+	// A timer nobody clears: the core must still exit when the app closes its stdin.
+	setInterval(() => {}, 60_000);
 	let seen = 0;
 	const deleted: unknown[] = [];
 	vision.on("task.deleted", (gone: { id: string }) => { deleted.push({ ...gone, found: vision.tasks.get(gone.id) !== undefined }); });
@@ -1015,6 +1068,15 @@ try {
 		check("the key went out as a Bearer token", sawKey === "Bearer test-key");
 		check("the chosen model was requested", sawModel === "team-large", sawModel);
 
+		// Asked to close a task, the assistant closes it with its tool instead of only saying so.
+		const closing = await call<{ id: string }>("tasks.create", { title: "Close me from chat" });
+		const closed = await call<{ text: string }>("chat.send", { text: `Close ${closing.id} for me` });
+		const afterClose = await call<{ state: string }>("tasks.get", { id: closing.id });
+		check("the assistant is offered the tool that changes a task's state", sawTools.includes("set_task_state"), sawTools);
+		check("asked to close a task, the assistant closes it", afterClose.state === "done" && closed.text.includes(`${closing.id} “Close me from chat” is now done.`), `${afterClose.state}: ${closed.text}`);
+		const missing = await call<{ text: string }>("chat.send", { text: "Close T-999 for me" });
+		check("a task that is not there comes back as that, not as done", missing.text.includes("No task T-999"), missing.text);
+
 		await call("connection.use", { providerId: "custom", address, model: "team-broken", apiKey: "test-key" });
 		const failed = await call("chat.send", { text: "Still there?" }).then(
 			() => "resolved",
@@ -1042,6 +1104,9 @@ try {
 		const { messages: _messages, system: _system, ...shape } = sawAnthropicBody;
 		check("the assistant is given the open tasks", JSON.stringify(sawAnthropicBody.messages).includes(`${demo.id} [waiting on them] Demo integrations`));
 		check("the request names the model and streams", sawAnthropicBody.model === "claude-opus-5-5" && sawAnthropicBody.stream === true, JSON.stringify(shape));
+		const reopened = await call<{ text: string }>("chat.send", { text: `Reopen ${closing.id} for me` });
+		const afterReopen = await call<{ state: string }>("tasks.get", { id: closing.id });
+		check("through Anthropic the same tool puts it back", sawTools.includes("set_task_state") && afterReopen.state === "waiting" && reopened.text.includes("is now waiting on the engineer."), `${afterReopen.state}: ${reopened.text}`);
 	} finally {
 		fake.close();
 	}

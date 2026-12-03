@@ -166,7 +166,7 @@ concurrently and each reply carries its request's `id`.
 | `connection.use` | assistant | Switches to `{ providerId, address, model, apiKey? }`. The key stays in memory. |
 | `connection.current` | assistant | `{ model }`, as `provider/modelId`, or null. |
 | `connection.clear` | assistant | Stops using the connection. |
-| `chat.send` | assistant | `{ text, requestId? }` → `{ text, submissionId }`. |
+| `chat.send` | assistant | `{ text, requestId? }` → `{ text, submissionId }`. The assistant may change a task's state on the way. |
 | `webhooks.info` | webhooks | `{ url, token }` for the custom webhook. |
 | `pi.status` | pi | `{ available, installed, outdated, path, connected, messages }`: whether Vision's extension is in pi, the ids of the sessions that can receive, and the newest message of each session that sent one. |
 | `pi.send` | pi | `{ sessionId, text, taskId? }` → `{ queued, tasks }`. Hands one prompt to a connected session and records it in the flow of `taskId` and of the tasks the session belongs to. An error means it was not recorded. |
@@ -237,9 +237,11 @@ awaited; the others are not.
 
 ## Limits today
 
-- The chat assistant has no tools yet. An extension cannot give it one; the hook will be `vision.registerTool`, built on
-  Pi Durable's `defineTool`. Until then the assistant is handed the list of open tasks with a message whenever that
-  list has changed.
+- The chat assistant has one tool, `set_task_state`: asked to close a task, let it wait or bring it back, it changes
+  the state through `vision.tasks.setState` and answers with what the call returned. Its instructions tell it to claim
+  nothing a call did not do. It has no tool that reads, so it is handed the list of open tasks with a message whenever
+  that list has changed, and no tool that reaches outside Vision. An extension cannot give it a tool yet; the hook will
+  be `vision.registerTool`, built on Pi Durable's `defineTool`.
 - Extensions load once, at start. There is no reload and no unload.
 - Extensions run inside the core's process with your permissions. There is no sandbox. Install only code you trust.
 - The store has no migrations yet. The schema is created if it is missing and otherwise left as it is, except that a

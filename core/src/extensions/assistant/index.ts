@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { VisionAPI } from "../../api.js";
-import { Assistant } from "./assistant.js";
+import { Assistant, type Hands } from "./assistant.js";
 import { type ActiveConnection, checkAddress, listModels, PROVIDERS, type ProviderId, testConnection } from "./connection.js";
 
 /**
@@ -41,6 +41,15 @@ export default function assistant(vision: VisionAPI): void {
 		return `[Vision: the engineer's open tasks right now, for your reference. Do not repeat this list unless asked.]\n${lines.join("\n")}`;
 	}
 
+	const hands: Hands = {
+		setState(id, state) {
+			const task = vision.tasks.setState(id.trim().toUpperCase(), state);
+			if (!task) throw new Error(`No task ${id}.`);
+			const now = state === "done" ? "done" : state === "later" ? "one that can wait" : "waiting on the engineer";
+			return `${task.id} “${task.title}” is now ${now}.`;
+		},
+	};
+
 	vision.registerMethod("connection.providers", () => Object.values(PROVIDERS));
 	vision.registerMethod("connection.current", () => ({ model: label() }));
 	vision.registerMethod("connection.check", (p) => checkAddress(provider(p), text(p, "address")));
@@ -65,9 +74,9 @@ export default function assistant(vision: VisionAPI): void {
 		if (!connection) throw new Error("No AI connection yet. Add one in Settings.");
 		const message = text(p, "text");
 		if (!message) throw new Error('"text" must be a non-empty string');
-		open ??= Assistant.open(join(vision.dataDir, "durable.sqlite"), connection);
-		// The assistant has no tools yet, so what it knows about your tasks travels with the message: the list, whenever
-		// it differs from the one it was last given.
+		open ??= Assistant.open(join(vision.dataDir, "durable.sqlite"), connection, hands);
+		// The assistant has no tool that reads, so what it knows about your tasks travels with the message: the list,
+		// whenever it differs from the one it was last given.
 		const board = taskBoard();
 		const content = board === lastBoard ? message : `${board}\n\nThe engineer says: ${message}`;
 		const answer = await (await open).ask(content, text(p, "requestId") || randomUUID());

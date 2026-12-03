@@ -3,7 +3,7 @@ import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messag
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { createModels, createProvider } from "@earendil-works/pi-ai/models";
 import { ANTHROPIC_MODELS } from "@earendil-works/pi-ai/providers/anthropic.models";
-import { AssistantEntry, createRegistry, Harness } from "@earendil-works/pi-durable";
+import { AssistantEntry, createRegistry, defineExtension, defineTool, Harness } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { type ActiveConnection, PROVIDERS } from "./connection.js";
 
@@ -12,7 +12,41 @@ const INSTRUCTIONS = [
 	"You track their tasks. A task has a unique id like T-14 and binds a Jira issue, GitLab merge requests, Slack threads and coding-agent sessions.",
 	"Answer plainly and briefly. Name tasks by their id.",
 	"You never post, send or approve anything yourself: you draft, and the engineer sends.",
+	"The one thing you can do in Vision is change a task's state with the set_task_state tool, when the engineer asks: done closes it, later lets it wait, waiting puts it back on them.",
+	"Never say something was done unless a tool call did it. For anything else, say plainly that you cannot and that the engineer does it in Vision.",
 ].join(" ");
+
+/** What the assistant may do in Vision itself. Each answers with a sentence for the model, and throws one when it cannot. */
+export interface Hands {
+	setState(id: string, state: "waiting" | "later" | "done"): string;
+}
+
+/**
+ * The assistant's tools. Without one it has only words, and a model asked to close a task will say it did: so what it
+ * is allowed to change, it changes through a call, and the instructions tell it to claim nothing else.
+ */
+function toolsFor(hands: Hands) {
+	const setTaskState = defineTool({
+		name: "set_task_state",
+		description: "Change one task's state in Vision. done closes it, later lets it wait, waiting puts it back as waiting on the engineer.",
+		parameters: {
+			type: "object",
+			properties: {
+				id: { type: "string", description: "The task's id, such as T-14." },
+				state: { type: "string", enum: ["waiting", "later", "done"] },
+			},
+			required: ["id", "state"],
+			additionalProperties: false,
+		},
+		// Setting a state twice ends in the same place, so a call cut off by a restart may run again.
+		replay: "safe",
+		execute: async (args) => {
+			const { id, state } = args as { id: string; state: "waiting" | "later" | "done" };
+			return { output: [{ type: "text" as const, text: hands.setState(id, state) }] };
+		},
+	});
+	return defineExtension({ name: "vision-tasks", tools: [setTaskState] });
+}
 
 /**
  * The connection as a pi-ai provider. Anthropic speaks its Messages API through Anthropic's own SDK; everything else is
@@ -66,13 +100,15 @@ export class Assistant {
 		private readonly connection: ActiveConnection,
 	) {}
 
-	static async open(file: string, connection: ActiveConnection): Promise<Assistant> {
+	static async open(file: string, connection: ActiveConnection, hands: Hands): Promise<Assistant> {
 		const context = BACKGROUND_CONTEXT;
 		const models = createModels();
 		models.setProvider(providerFor(connection) as never);
+		const registry = createRegistry();
+		registry.install(toolsFor(hands) as never);
 		const harness = await Harness.open(
 			await openNodeSqliteStorage(file),
-			{ models, registry: createRegistry(), identity: { attribution: { name: "vision" } } as never },
+			{ models, registry, identity: { attribution: { name: "vision" } } as never },
 			context,
 		);
 		const assistant = new Assistant(harness, connection);

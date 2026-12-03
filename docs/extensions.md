@@ -369,7 +369,7 @@ Then type a request, one JSON object per line:
 
 ## What an extension cannot do yet
 
-- Give the assistant a tool. `vision.registerTool` is planned.
+- Give the assistant a tool. It has its own `set_task_state`; `vision.registerTool` for yours is planned.
 - Add a screen or a control to the app. The app draws what the kernel reports: tasks, events, sessions and sources.
 - Reload without restarting the core.
 - Define its own binding picker. The app offers Jira, GitLab, Slack and sessions; other kinds are bound through
