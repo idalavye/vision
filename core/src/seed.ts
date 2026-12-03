@@ -85,6 +85,16 @@ const SAMPLES: Sample[] = [
 				"Matched to this task: same timeouts as the failed job on !476.",
 			],
 			["Mention", "slack", "Selin · #payments-eng", "“@you can you confirm !476 is safe to revert?”"],
+			// Enough below to make the flow scroll, ending on a long event with a note.
+			["Session", "session", "review PAY-1305 · pi", "Reading the dispatcher diff and the staging logs."],
+			["Reply", "gitlab", "Deniz", "“The retry loop has no cap, so one slow endpoint holds a worker for minutes.”"],
+			[
+				"Message",
+				"slack",
+				"Selin · #payments-eng",
+				"“If we revert, the queued retries from this afternoon are dropped. Can we instead cap the attempts at five, shorten the timeout to two seconds and ship that today, then follow up with backoff tomorrow?”",
+				"Matched to this task: a reply in the thread you follow.",
+			],
 		],
 	},
 ];

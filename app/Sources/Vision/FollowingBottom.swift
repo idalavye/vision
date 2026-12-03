@@ -1,0 +1,105 @@
+import SwiftUI
+
+/// The newest item of a list that grows at the bottom. `mine` marks what you just sent from the message box.
+struct Newest: Equatable {
+    var id: AnyHashable
+    var mine: Bool
+}
+
+/// Keeps a scroll view on its newest item. It opens at the bottom and follows what arrives while you are there; once
+/// you scroll up it leaves you where you are and offers "Latest". What you send always brings you down. The clear space
+/// above the message box is the content's own bottom padding, since this goes to the edge and not to the last item.
+struct FollowingBottom<Content: View>: View {
+    var newest: Newest?
+    /// Something above the list is open and must stay put, such as the box that binds to a task.
+    var holding = false
+    @ViewBuilder var content: Content
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var position = ScrollPosition(idType: Never.self)
+    /// At or near the bottom, so what arrives is followed.
+    @State private var pinned = true
+    /// Something arrived while you were reading further up.
+    @State private var unseen = false
+
+    /// How far from the bottom still counts as being there.
+    private static var near: CGFloat { 60 }
+
+    private struct Place: Equatable {
+        var offset: CGFloat
+        var length: CGFloat
+        var height: CGFloat
+        var below: CGFloat
+    }
+
+    var body: some View {
+        content
+            .scrollPosition($position)
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            // SwiftUI holds the end in place as the list or the room for it changes, in step with what changed it.
+            .defaultScrollAnchor(pinned && !holding ? .bottom : .top, for: .sizeChanges)
+            .transaction { if reduceMotion { $0.animation = nil } }
+            .onScrollGeometryChange(for: Place.self) { geometry in
+                Place(
+                    offset: geometry.contentOffset.y,
+                    length: geometry.contentSize.height,
+                    height: geometry.containerSize.height,
+                    below: geometry.contentSize.height + geometry.contentInsets.bottom - geometry.visibleRect.maxY
+                )
+            } action: { old, new in
+                if new.below <= Self.near {
+                    pinned = true
+                    unseen = false
+                } else if new.offset < old.offset - 1, new.length == old.length, new.height == old.height {
+                    // Only moving up by hand lets go: a new item, a scroll down or a sub-point jitter on the way must not.
+                    pinned = false
+                }
+                // A taller message box or a smaller window must not cover the end.
+                if pinned, !holding, new.height < old.height { position.scrollTo(edge: .bottom) }
+            }
+            .onChange(of: newest) { old, new in
+                guard let new, new.id != old?.id else { return }
+                // The first load is where you start, not something that arrived, so it does not travel there.
+                if new.mine || old == nil {
+                    toBottom(animated: old != nil)
+                } else if !pinned {
+                    unseen = true
+                }
+            }
+            .overlay(alignment: .bottom) {
+                // Softens the line where the list runs on under the message box. Clear of the scroller.
+                LinearGradient(colors: [P.bg.opacity(0), P.bg], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 18)
+                    .padding(.trailing, 16)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .overlay(alignment: .bottom) {
+                if unseen {
+                    Button { toBottom(animated: true) } label: {
+                        Label("Latest", systemImage: "arrow.down")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(P.primary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(P.bg, in: Capsule())
+                            .overlay(Capsule().strokeBorder(P.border))
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.bottom, 10)
+                    .transition(.opacity)
+                }
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: unseen)
+    }
+
+    private func toBottom(animated: Bool) {
+        pinned = true
+        unseen = false
+        // On the next turn of the run loop, when the new item has its height.
+        Task { @MainActor in
+            withAnimation(!animated || reduceMotion ? nil : .easeOut(duration: 0.25)) { position.scrollTo(edge: .bottom) }
+        }
+    }
+}
