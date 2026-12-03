@@ -487,6 +487,25 @@ final class AppModel {
         await run { core in let _: VTask = try await core.call("tasks.settleAsk", ["id": .string(task), "ask": .int(ask)]) }
     }
 
+    /// "Bind" or "Bind all" on what was suggested. One that no longer applies does not stop the others.
+    func acceptSuggestions(_ task: String, _ suggestions: [Int]) async {
+        guard let core else { return }
+        taskProblem = nil
+        for suggestion in suggestions {
+            do {
+                let _: VTask = try await core.call("tasks.acceptSuggestion", ["id": .string(task), "suggestion": .int(suggestion)])
+            } catch {
+                taskProblem = error.localizedDescription
+            }
+        }
+        await refresh()
+    }
+
+    /// The suggestion does not come back for this task.
+    func dismissSuggestion(_ task: String, _ suggestion: Int) async {
+        await run { core in let _: VTask = try await core.call("tasks.dismissSuggestion", ["id": .string(task), "suggestion": .int(suggestion)]) }
+    }
+
     func bind(_ id: String, kind: BindingKind, ref: String, label: String) async {
         await run { core in
             let _: VTask = try await core.call("tasks.bind", ["id": .string(id), "kind": .string(kind.rawValue), "ref": .string(ref), "label": .string(label)])

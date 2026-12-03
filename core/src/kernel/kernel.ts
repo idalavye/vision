@@ -23,7 +23,7 @@ export interface ExtensionInfo {
 type Listener = (payload: never) => void | Promise<void>;
 
 /**
- * The kernel: tasks, bindings, events and asks in SQLite, the JSON-RPC channel to the app, the webhook listener, and the
+ * The kernel: tasks, bindings, suggestions, events and asks in SQLite, the JSON-RPC channel to the app, the webhook listener, and the
  * extension host. It knows nothing about any one service; extensions bring those.
  */
 export class Kernel {
@@ -66,6 +66,11 @@ export class Kernel {
 				this.log(`a "${event}" listener failed:`, error);
 			}
 		}
+	}
+
+	/** A suggestion came or went. The app redraws; no binding or state changed, so extensions are not told. */
+	private offered(id: string): void {
+		this.rpc.notify("tasks.changed", { id });
 	}
 
 	private changed(id: string | null): void {
@@ -196,6 +201,27 @@ export class Kernel {
 			this.changed(id);
 			return store.getTask(id);
 		});
+		const suggestion = (p: Record<string, unknown>) => {
+			const id = str(p, "id");
+			found(store.getTask(id), id);
+			if (typeof p.suggestion !== "number") throw new RpcError(-32602, '"suggestion" must be a number');
+			const open = store.suggestions.get(id, p.suggestion);
+			if (!open) throw new RpcError(-32004, `No suggestion ${p.suggestion} on ${id}`);
+			return { id, open };
+		};
+		own("tasks.acceptSuggestion", (p) => {
+			const { id, open } = suggestion(p);
+			// An ordinary binding from here on, which also takes the suggestion off the list.
+			const task = store.bind(id, { kind: open.kind, ref: open.ref, label: open.label });
+			this.changed(id);
+			return task;
+		});
+		own("tasks.dismissSuggestion", (p) => {
+			const { id, open } = suggestion(p);
+			store.suggestions.dismiss(id, open.id);
+			this.offered(id);
+			return store.getTask(id);
+		});
 		own("events.recent", (p) => store.recentEvents(typeof p.limit === "number" ? p.limit : 20));
 		own("sessions.list", () => this.sessions());
 	}
@@ -238,6 +264,16 @@ export class Kernel {
 				},
 				boundTo: (kind, ref) => store.tasksBoundTo(kind, ref),
 				addEvent: (id, event, options) => kernel.addEvent(id, event, info.id, kernel.wakes(info.id, options)),
+				suggest: (id, offer) => {
+					if (!NAME.test(offer.kind) || !offer.ref) throw new Error("A suggestion needs a kind (lower-case letters, digits and dashes) and a ref.");
+					if (!store.getTask(id)) return undefined;
+					if (store.suggestions.suggest(id, info.id, offer)) kernel.offered(id);
+					return store.getTask(id);
+				},
+				withdrawSuggestion: (id, kind, ref) => {
+					if (store.suggestions.withdraw(id, info.id, kind, ref)) kernel.offered(id);
+					return store.getTask(id);
+				},
 			},
 			asks: {
 				open: (id, ask) => {

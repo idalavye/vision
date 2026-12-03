@@ -88,6 +88,8 @@ struct VTask: Codable, Identifiable, Hashable, Sendable {
     var asks: [Ask]?
     /// "you" or "asks": who put it in waiting, when that is known.
     var waitingBy: String?
+    /// What it could bind too, newest first.
+    var suggestions: [BindingSuggestion]?
 }
 
 struct AgentSession: Codable, Identifiable, Hashable, Sendable {

@@ -34,6 +34,15 @@ to "waiting on you"; a comment on a thread that is already resolved only lands i
 
 Binding takes note of where the merge request stands and replays nothing; what happens after that flows in.
 
+**Suggested merge requests.** When a task binds a Jira issue (say `PAY-1312`), Vision looks for open merge requests
+that carry that key in their title, description or source branch, among those your token can see, and offers up to
+five under **Suggested** on the task, newest first. **Bind** or **Bind all** binds them; **×** dismisses one for that
+task for good. Nothing is bound on its own and nothing is written to GitLab or Jira. A suggestion goes away when its
+merge request is merged or closed. A finished task is offered nothing.
+
+GitLab searches titles and descriptions but not parts of branch names, so a merge request that names the key only in
+its branch is found when it is yours or among the 100 most recently updated open ones your token can see.
+
 **Review a merge request.** On the task, press **Threads** on the merge request's chip. Its discussions open in
 order: the lines each one is about, what was said, and a reply box.
 

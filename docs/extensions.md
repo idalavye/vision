@@ -63,8 +63,39 @@ time it is read. `log` writes to the core's stderr, prefixed with the id.
 | `unbind(id, kind, ref)` | The task |
 | `boundTo(kind, ref)` | The ids of every task that binds this thing. `ref` matches without regard to case. |
 | `addEvent(id, event, { wake? })` | The task. Writes one event into one task. |
+| `suggest(id, suggestion)` | The task. Proposes something it could bind. |
+| `withdrawSuggestion(id, kind, ref)` | The task. Takes a proposal of yours back. |
 
 Every change tells the app, so the window updates on its own.
+
+### Suggestions
+
+A suggestion is something a task could bind. The task screen offers it with **Bind** and a dismiss control; nothing is
+bound until the engineer presses one of them.
+
+```ts
+vision.tasks.suggest(taskId, {
+	kind: "gitlab",
+	ref: "payments/api!41",
+	label: "open",
+	title: "Cap the retry backoff",
+	reason: "Mentions PAY-1312",
+	because: { kind: "jira", ref: "PAY-1312" },
+	at: mr.created_at,
+});
+// Later, when it no longer applies:
+vision.tasks.withdrawSuggestion(taskId, "gitlab", "payments/api!41");
+```
+
+- `kind`, `ref` and `label` are the binding it becomes. `title` is the thing's own name and `reason` a few words on why.
+- `because` is the binding that led you to it: removing that binding removes the suggestion.
+- `at` (ISO 8601) orders the list, newest first.
+- Calling `suggest` on every poll is safe. It does nothing for a thing the task already binds or has dismissed, or that
+  another extension is already offering; the returned task's `suggestions` says what is offered.
+- Withdraw what stops applying, from how things stand now rather than from what just happened. You can withdraw only
+  your own (`source` is your id).
+- Keep the list short. The built-in GitLab extension offers at most five per task.
+- A suggestion is no event: it writes nothing into the flow, wakes nothing and sends no `task.changed`.
 
 ### `vision.deliver(target, event, options?)`
 
@@ -273,7 +304,7 @@ Each is an ordinary extension and a reference for writing your own.
 | `sessions` | `core/src/extensions/sessions/` | pi's sessions, read from `~/.pi/agent/sessions` |
 | `assistant` | `core/src/extensions/assistant/` | The chat assistant on Pi Durable, and the AI connection methods |
 | `webhooks` | `core/src/extensions/webhooks.ts` | A token-protected endpoint that writes into a task's flow |
-| `gitlab` | `core/src/extensions/gitlab/` | Comments, approvals, commits and pipelines on the merge requests your tasks bind, and asks for unanswered threads and failed pipelines |
+| `gitlab` | `core/src/extensions/gitlab/` | Comments, approvals, commits and pipelines on the merge requests your tasks bind, asks for unanswered threads and failed pipelines, and suggestions of open merge requests for your tasks’ Jira issues |
 | `slack` | `core/src/extensions/slack/` | Threads a task follows always, channels it follows when a message is related, and asks for both |
 
 `gitlab` and `slack` are the pattern for a service that has to be asked: a token handed over by the app and kept in

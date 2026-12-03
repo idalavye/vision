@@ -10,13 +10,15 @@
  *         });
  *     }
  *
- * The kernel owns tasks, bindings, events, asks, the app's RPC channel and the webhook listener. Everything else (the chat
+ * The kernel owns tasks, bindings, suggestions, events, asks, the app's RPC channel and the webhook listener. Everything else (the chat
  * assistant, the session readers, custom webhooks, and later GitHub, GitLab, Jira, Slack) is an extension.
  */
 import type { Ask, NewAsk } from "./kernel/asks.js";
+import type { NewSuggestion, Suggestion } from "./kernel/suggestions.js";
 import type { Binding, FlowEvent, Task, TaskState, TaskSummary } from "./kernel/store.js";
 
 export type { Ask, NewAsk };
+export type { NewSuggestion, Suggestion };
 export type { Binding, FlowEvent, Task, TaskState, TaskSummary };
 
 /** Something that happened, to be written into a task's flow. */
@@ -122,6 +124,13 @@ export interface VisionAPI {
 		/** The ids of every task that binds this thing. */
 		boundTo(kind: string, ref: string): string[];
 		addEvent(id: string, event: NewEvent, options?: EventOptions): Task | undefined;
+		/**
+		 * Proposes something the task could bind, or refreshes the proposal. The engineer binds or dismisses it. Nothing
+		 * happens for a thing the task already binds or has dismissed.
+		 */
+		suggest(id: string, suggestion: NewSuggestion): Task | undefined;
+		/** A proposal of this extension's no longer applies. */
+		withdrawSuggestion(id: string, kind: string, ref: string): Task | undefined;
 	};
 
 	/** What a task is waiting on the engineer for. Keys are this extension's own. */
