@@ -69,6 +69,7 @@ extension. `extensions.list` reports each extension with its `error`, methods, w
   extension-data/<id>/       one folder per extension, for its own files
     assistant/durable.sqlite the chat assistant's Pi Durable store
     webhooks/token           the custom webhook token, mode 0600
+    gitlab/webhook-token     GitLab's webhook secret, mode 0600
 ```
 
 ## JSON-RPC
@@ -108,10 +109,13 @@ concurrently and each reply carries its request's `id`.
 | `connection.clear` | assistant | Stops using the connection. |
 | `chat.send` | assistant | `{ text, requestId? }` → `{ text, submissionId }`. |
 | `webhooks.info` | webhooks | `{ url, token }` for the custom webhook. |
+| `gitlab.webhook` | gitlab | `{ on, url, token, lastEventAt }` for GitLab's webhook (instant updates). |
+| `gitlab.setWebhook` | gitlab | `{ on }`. The app keeps the setting and hands it over at each start. |
+| `gitlab.rotateWebhookSecret` | gitlab | Replaces the webhook's secret token. |
 | `gitlab.test`, `slack.test` | gitlab, slack | Checks a token and says who it is, as `{ ok, sentence }`. |
 | `gitlab.connect`, `slack.connect` | gitlab, slack | Starts reading with `{ address?, token }`. The token stays in memory. |
 | `gitlab.disconnect`, `slack.disconnect` | gitlab, slack | Stops reading. |
-| `gitlab.status`, `slack.status` | gitlab, slack | Whether it is connected, as whom, and how much it follows. |
+| `gitlab.status`, `slack.status` | gitlab, slack | Whether it is connected, as whom, and how much it follows. GitLab adds `webhook: { on, lastEventAt }`. |
 | `gitlab.resolve`, `slack.resolve` | gitlab, slack | Turns a pasted link or name into the ref to bind, `{ ref, label }`, after checking it exists. |
 | `gitlab.poll`, `slack.poll` | gitlab, slack | Reads once now instead of waiting for the next round. |
 | `gitlab.threads` | gitlab | A merge request's discussions in order, each with its lines, its notes and its draft reply. |

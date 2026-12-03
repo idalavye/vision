@@ -5,7 +5,7 @@ writes are the review actions on a GitLab merge request, and each of those is on
 resolved or approved on its own. Tokens are kept in the macOS Keychain and handed to the core in memory.
 
 Neither needs a webhook or a public address. Vision asks each service what is new every 30 seconds, so it works from
-behind a firewall.
+behind a firewall. GitLab can also be given a webhook for [instant updates](#instant-updates-optional), as an option.
 
 ## GitLab
 
@@ -36,6 +36,37 @@ order: the lines each one is about, what was said, and a reply box.
 
 Those four buttons are the only things that write to GitLab, and they need a token with the **api** scope instead of
 read_api. With a read-only token they answer "This token can only read" and send nothing.
+
+### Instant updates (optional)
+
+With a project webhook, GitLab tells Vision the moment something happens, and Vision reads that merge request at once.
+The webhook is only the signal: what lands in the task is read through the API with your access token, exactly as the
+30-second check reads it, so nothing appears twice and nothing a webhook's body says is written anywhere.
+
+**You need a tunnel or a relay.** Vision's listener is on `127.0.0.1` only, so GitLab cannot reach it by itself. Run
+something that gives you a public `https://` address and forwards it to `127.0.0.1:4747` (the settings show the port in
+use). Vision does not start one, open a port or create the webhook for you.
+
+**What that exposes.** The public address forwards to a listener on your Mac, so anyone who finds it can send requests
+to it. The secret token is what keeps strangers out: a request without it is refused with 401. The same listener serves
+every extension's webhooks, so forwarding all of it also exposes `/hooks/webhooks/event` (behind its own token) and
+any webhook of your own extensions (which are only as safe as the check they make). If your tunnel can, forward only
+`/hooks/gitlab/`. Use `https://`, or the token travels unprotected, and stop the tunnel when you stop using it.
+
+**Set it up.**
+
+1. In Vision: **Settings → Tools → GitLab**, connected → switch on **Instant updates**. Enter the tunnel's address under
+   **Public address**, then copy the **URL** and the **Secret token**.
+2. In GitLab: the project → **Settings → Webhooks → Add new webhook**. Paste the URL and the secret token, and tick
+   **Comments**, **Merge request events** and **Pipeline events**. Each project needs its own webhook.
+3. Comment on a bound merge request. It appears in the task, and Settings shows when the last event arrived.
+
+**The safety net.** The check carries on, because GitLab does not guarantee delivery and Vision hears nothing while it
+is closed. A project that sent an event in the last 10 minutes is checked every 5 minutes; all others every 30 seconds.
+After a restart everything is checked straight away.
+
+**A new secret.** Press **New secret** (`gitlab.rotateWebhookSecret`) and paste the new one into each project's webhook;
+the old one is refused from then on. It is kept in `~/.vision/extension-data/gitlab/webhook-token`, readable by you only.
 
 ## Slack
 
@@ -97,7 +128,7 @@ A free GitLab account and a free Slack workspace are enough.
 - Slack is read-only: there is no replying to a thread from Vision.
 - Drafts come from Vision's own assistant. Handing a thread to the coding session that did the work is not built.
 - There is no "request changes", and no starting a new thread on a line: only replies to threads that exist.
-- Polling, every 30 seconds. Nothing arrives sooner than that.
+- Polling, every 30 seconds. Only GitLab, with its webhook set up, brings anything sooner.
 - Slack's channel rule is a word match, not a judgment: it does not yet ask the model whether a message is related.
 - A merge request is followed once a task binds it. Vision does not yet find the merge requests assigned to you on
   its own.

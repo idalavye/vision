@@ -79,6 +79,24 @@ enum Snapshotter {
                 write(host.superview ?? host, to: folder.appendingPathComponent("\(name)-\(suffix).png"))
             }
 
+            // GitLab's row once connected, with instant updates switched on. The values are made up.
+            let connectedBefore = model.toolsConnected
+            let sourcesBefore = model.sources
+            model.toolsConnected.insert("gitlab")
+            if let index = model.sources.firstIndex(where: { $0.id == "gitlab" }) {
+                model.sources[index].detail = "Connected as @you. Listens for GitLab's webhook (no events yet); also checks 2 merge requests every 30 seconds."
+            }
+            model.gitlabWebhook = GitLabWebhook(on: true, url: "http://127.0.0.1:4747/hooks/gitlab/events", token: "sample-secret-token-not-a-real-one", lastEventAt: nil)
+            let tools = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 648, height: 900), styleMask: [.borderless], backing: .buffered, defer: false)
+            tools.appearance = NSAppearance(named: appearance)
+            let list = NSHostingView(rootView: ToolsList().padding(24).frame(width: 648, height: 900, alignment: .top).background(P.bg).foregroundStyle(P.text).environment(model))
+            tools.contentView = list
+            try? await Task.sleep(for: .milliseconds(500))
+            write(list, to: folder.appendingPathComponent("gitlab-instant-\(suffix).png"))
+            model.toolsConnected = connectedBefore
+            model.sources = sourcesBefore
+            model.gitlabWebhook = nil
+
             // Home with the rail folded away.
             model.route = .home
             model.railCollapsed = true

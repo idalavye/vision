@@ -1,7 +1,7 @@
 /** Starts the core against a throwaway data folder and walks the RPC surface. Exits non-zero on the first surprise. */
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -301,6 +301,81 @@ try {
 	const approvedNow = await call<Review>("gitlab.approve", { ref: mr.ref });
 	const revoked = await call<Review>("gitlab.unapprove", { ref: mr.ref });
 	check("approving shows as approved, and can be revoked", !sent.approved && approvedNow.approved && !revoked.approved);
+
+	// GitLab's webhook, posted to the real listener in the shapes GitLab documents for a project webhook.
+	{
+		interface Hook {
+			on: boolean;
+			url: string;
+			token: string;
+			lastEventAt: string | null;
+		}
+		const unset = await call<Hook>("gitlab.webhook");
+		check("instant updates start off, with a secret ready", !unset.on && unset.url.endsWith("/hooks/gitlab/events") && unset.token.length >= 32 && unset.lastEventAt === null, unset.url);
+		const secretFile = join(dataDir, "extension-data", "gitlab", "webhook-token");
+		check("the secret is in a file only you can read", (statSync(secretFile).mode & 0o777) === 0o600);
+		await call("gitlab.setWebhook", { on: true });
+		const project = { id: 5, path_with_namespace: "demo/payments" };
+		const noteHook = (id: number, iid = 7) => ({ object_kind: "note", event_type: "note", project, object_attributes: { id, note: "from the payload", noteable_type: "MergeRequest", system: false, action: "create" }, merge_request: { iid } });
+		const send = async (token: string | null, body: unknown) =>
+			(await fetch(unset.url, { method: "POST", headers: { "Content-Type": "application/json", "X-Gitlab-Event": "Note Hook", ...(token === null ? {} : { "X-Gitlab-Token": token }) }, body: typeof body === "string" ? body : JSON.stringify(body) })).status;
+		const flow = async () => (await call<{ flow: { kind: string; text: string }[] }>("tasks.get", { id: demo.id })).flow;
+		const times = async (text: string) => (await flow()).filter((e) => e.text.includes(text)).length;
+		const settle = () => new Promise((resolve) => setTimeout(resolve, 400));
+		const arrives = async (text: string) => {
+			for (let tries = 0; tries < 50 && (await times(text)) === 0; tries++) await new Promise((resolve) => setTimeout(resolve, 100));
+			return times(text);
+		};
+		const comment = (id: number, body: string) => gitlabDemo.notes.push({ id, body, system: false, type: null, author: { id: 9, name: "Elif" } });
+
+		comment(12, "Instant: is the backoff capped?");
+		const accepted = await send(unset.token, noteHook(12));
+		check("a note webhook with the token reaches the bound task", accepted === 200 && (await arrives("backoff capped")) === 1);
+		check("what the payload says is not what gets written", (await times("from the payload")) === 0);
+		await settle();
+		const again = await call<{ checked: number; delivered: number }>("gitlab.poll");
+		check("the poll does not repeat what the webhook brought", again.checked === 1 && again.delivered === 0 && (await times("backoff capped")) === 1, again);
+
+		comment(13, "Instant: one more thing.");
+		const written = (await flow()).length;
+		const refused = [await send("nope", noteHook(13)), await send(null, noteHook(13)), await send("nope", "not json")];
+		await settle();
+		check("a wrong or missing token answers 401 and writes nothing", refused.every((status) => status === 401) && (await flow()).length === written, refused);
+		const recent = JSON.stringify(await call("events.recent", { limit: 1 }));
+		const stranger = await send(unset.token, noteHook(13, 99));
+		await settle();
+		check("a merge request no task binds answers 200 and writes nothing", stranger === 200 && JSON.stringify(await call("events.recent", { limit: 1 })) === recent && (await flow()).length === written);
+
+		await call("gitlab.poll");
+		await send(unset.token, noteHook(13));
+		await settle();
+		check("nor does the webhook repeat what the poll brought", (await times("one more thing")) === 1);
+
+		gitlabDemo.pipeline = "success";
+		await send(unset.token, { object_kind: "pipeline", project, object_attributes: { id: 31, iid: 3, status: "success" }, merge_request: null });
+		check("a branch pipeline's webhook brings the verdict at once", (await arrives("Passed on !7.")) === 1);
+
+		gitlabDemo.notes.push({ id: 15, body: "approved this merge request", system: true, type: null, author: { id: 9, name: "Elif" } });
+		await send(unset.token, { object_kind: "merge_request", event_type: "merge_request", project, object_attributes: { iid: 7, action: "approved", state: "opened" } });
+		check("a merge request webhook brings an approval at once", (await arrives("approved this merge request on !7.")) === 1);
+
+		const state = await call<{ webhook: { on: boolean; lastEventAt: string | null } }>("gitlab.status");
+		const line = (await call<{ id: string; detail: string }[]>("sources.list")).find((s) => s.id === "gitlab")?.detail ?? "";
+		check("status and Watching say it is listening", state.webhook.on && state.webhook.lastEventAt !== null && line.includes("Listens for GitLab's webhook"), line);
+		check("neither shows the secret", !JSON.stringify([state, line, await flow()]).includes(unset.token));
+
+		const rotated = await call<Hook>("gitlab.rotateWebhookSecret");
+		check("a new secret replaces the old one", rotated.token !== unset.token && (await send(unset.token, noteHook(13))) === 401 && (await send(rotated.token, noteHook(13))) === 200 && readFileSync(secretFile, "utf8") === rotated.token);
+
+		await settle();
+		await call("gitlab.setWebhook", { on: false });
+		comment(16, "Instant: switched off.");
+		const ignored = await send(rotated.token, noteHook(16));
+		await settle();
+		check("switched off, a webhook is answered and ignored", ignored === 200 && (await times("switched off")) === 0);
+		await call("gitlab.poll");
+		check("and the poll still brings it", (await times("switched off")) === 1);
+	}
 
 	// Slack, against the stand-in: a thread followed always, a channel followed when related.
 	const badSlack = await call<{ ok: boolean; sentence: string }>("slack.test", { token: "xoxp-wrong" });

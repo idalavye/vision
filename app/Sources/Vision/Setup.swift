@@ -508,6 +508,7 @@ private struct ToolBody: View {
                     .foregroundStyle(form.sentence == nil ? P.textSecondary : form.good ? P.success : P.caution)
                     .textSelection(.enabled)
             }
+            if tool.id == "gitlab" && connected { InstantUpdates() }
             if connected || hasSavedToken {
                 Button("Remove from this device") {
                     Task {
