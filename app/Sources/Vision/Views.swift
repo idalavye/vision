@@ -87,6 +87,7 @@ private struct TitleBar: View {
                     }
                     .buttonStyle(NavButtonStyle(current: model.route == .home))
                     Spacer()
+                    NewTaskButton().buttonStyle(NavButtonStyle())
                     Button("Tasks \(model.openCount)") { model.route = .tasks }.buttonStyle(NavButtonStyle(current: model.route == .tasks))
                     Button("Sessions \(model.sessions.count)") { model.route = .sessions }.buttonStyle(NavButtonStyle(current: model.route == .sessions))
                     Button {
