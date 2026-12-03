@@ -177,6 +177,16 @@ enum Snapshotter {
             openTool = "gitlab"
             window.setContentSize(CGSize(width: 1200, height: 760))
 
+            // A task opened from an activity row, on one of its older events.
+            if let firstWaiting {
+                await model.open(firstWaiting)
+                let older = model.current?.flow?.dropFirst(2).first?.id
+                model.route = .home
+                await model.open(firstWaiting, showing: older)
+                try? await Task.sleep(for: .milliseconds(900))
+                write(host.superview ?? host, to: folder.appendingPathComponent("task-event-\(suffix).png"))
+            }
+
             // Home with the rail folded away.
             model.route = .home
             model.railCollapsed = true

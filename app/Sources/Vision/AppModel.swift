@@ -37,6 +37,8 @@ final class AppModel {
     var stream: [FlowEvent] = []
     var sources: [WatchSource] = []
     var current: VTask?
+    /// An event the task on screen should bring into view and mark, until it has.
+    var eventToShow: Int?
     var chat: [ChatMessage] = []
     /// Why the core is unavailable, when it is.
     var problem: String?
@@ -529,12 +531,15 @@ final class AppModel {
         }
     }
 
-    func open(_ id: String) async {
+    /// `showing` is the event to bring into view; without one the task opens at its newest.
+    func open(_ id: String, showing event: Int? = nil) async {
         // A notification or the notch may still name a task that is gone.
         guard !deletedTasks.contains(id) else { return }
         taskProblem = nil
+        eventToShow = event
         route = .task(id)
-        current = tasks.first { $0.id == id }
+        // The list's copy has no flow, so it must not replace a task that is already read.
+        if current?.id != id { current = tasks.first { $0.id == id } }
         await refresh()
     }
 

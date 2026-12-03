@@ -500,7 +500,7 @@ private struct StreamRow: View {
     let event: FlowEvent
     var body: some View {
         HoverRow(height: 44) {
-            if let id = event.taskId { Task { await model.open(id) } }
+            if let id = event.taskId { Task { await model.open(id, showing: event.id) } }
         } content: {
             HStack(spacing: 10) {
                 if let id = event.taskId {
@@ -597,7 +597,7 @@ struct TaskView: View {
     var body: some View {
         if let task = model.current {
             VStack(spacing: 0) {
-                ScrollViewReader { proxy in
+                FollowingBottom(newest: task.flow?.last.map { Newest(id: $0.id, mine: $0.source == "you") }, showing: model.eventToShow(in: task), fromTop: task.asks?.isEmpty == false && model.eventToShow == nil, holding: picker != nil, shown: { model.eventToShow = nil }) {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 0) {
                             HStack(spacing: 12) {
@@ -660,7 +660,7 @@ struct TaskView: View {
                             let flow = task.flow ?? []
                             VStack(alignment: .leading, spacing: 0) {
                                 ForEach(flow) { event in
-                                    FlowStep(task: task.id, event: event, last: event.id == flow.last?.id).id(event.id)
+                                    FlowStep(task: task.id, event: event, last: event.id == flow.last?.id).modifier(EventMark(id: event.id, last: event.id == flow.last?.id)).id(event.id)
                                 }
                             }
                             .padding(.top, 32)
@@ -671,12 +671,10 @@ struct TaskView: View {
                         .padding(.bottom, 28)
                         .frame(maxWidth: .infinity)
                     }
-                    .onChange(of: task.flow?.count) { before, _ in
-                        // Opening a task that asks something of you stays at the top, where the asks are.
-                        if before == nil && task.asks?.isEmpty == false { return }
-                        if let last = task.flow?.last { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(last.id, anchor: .bottom) } }
-                    }
                 }
+                // Each task opens at its own newest event, with no cross-fade from the last one.
+                .id(task.id)
+                .transition(.identity)
                 VStack(spacing: 6) {
                     if let problem = model.taskProblem {
                         Text(problem).font(.vMeta).foregroundStyle(P.caution).frame(maxWidth: .infinity, alignment: .leading)
@@ -1035,7 +1033,7 @@ private struct ChatLog: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        ScrollViewReader { proxy in
+        FollowingBottom(newest: model.chat.last.map { Newest(id: $0.id, mine: $0.role == .user) }) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     ForEach(model.chat) { message in
@@ -1046,9 +1044,6 @@ private struct ChatLog: View {
                 .padding(.horizontal, 24)
                 .padding(.vertical, 24)
                 .frame(maxWidth: .infinity)
-            }
-            .onChange(of: model.chat) { _, chat in
-                if let last = chat.last { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(last.id, anchor: .bottom) } }
             }
         }
     }
