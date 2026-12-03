@@ -18,6 +18,10 @@ import { fileURLToPath } from "node:url";
 const binary = process.env.VISION_BINARY ?? join(dirname(fileURLToPath(import.meta.url)), "..", "..", "app", ".build", "debug", "Vision");
 const skip = !process.env.VISION_BINARY && !existsSync(binary) ? "the app is not built: run `swift build` in app/" : false;
 
+// A binary built before this mode existed ignores the flag and starts as the app itself. Should that ever run, it gets
+// a throwaway data folder instead of yours, and a deadline instead of staying open.
+const sandbox = { timeout: 60_000, env: { ...process.env, VISION_DATA_DIR: mkdtempSync(join(tmpdir(), "vision-updates-test-")) } };
+
 const image = Buffer.alloc(3 * 1024 * 1024, "vision");
 const sum = createHash("sha256").update(image).digest("hex");
 
@@ -65,7 +69,7 @@ describe("the update check", { skip }, () => {
 	const ask = (current, answer, ...more) => {
 		stand = answer;
 		return new Promise((resolve, reject) => {
-			execFile(binary, ["--updates-test", base, "--current", current, ...more], { timeout: 60_000 }, (error, stdout) => {
+			execFile(binary, ["--updates-test", base, "--current", current, ...more], sandbox, (error, stdout) => {
 				if (error) reject(error);
 				else resolve(JSON.parse(stdout.trim().split("\n").at(-1)));
 			});
@@ -126,7 +130,7 @@ describe("the update check", { skip }, () => {
 		const gone = `http://127.0.0.1:${closed.address().port}`;
 		await new Promise((resolve) => closed.close(resolve));
 		const output = await new Promise((resolve, reject) => {
-			execFile(binary, ["--updates-test", gone, "--current", "0.1.2"], (error, stdout) => (error ? reject(error) : resolve(stdout)));
+			execFile(binary, ["--updates-test", gone, "--current", "0.1.2"], sandbox, (error, stdout) => (error ? reject(error) : resolve(stdout)));
 		});
 		assert.match(JSON.parse(output).error, /Could not reach/);
 	});
