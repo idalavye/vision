@@ -10,12 +10,16 @@
  * "Changed" is a path rule: any file under app/ or core/ since the last `v*` tag, minus documentation and tests.
  * No tag yet means the first release, which ships the version already in core/package.json.
  *
+ * A bump also turns CHANGELOG.md's "Unreleased" section into the new version's, and refuses when it is empty: a
+ * release always says what changed.
+ *
  * Prints a `VISION_RELEASE=<version>` or `VISION_RELEASE=none` line. Only `node:` modules.
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { releaseUnreleased } from "./changelog.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const check = process.argv.includes("--check");
@@ -63,6 +67,15 @@ if (decision.first) {
 }
 
 const next = nextVersion(pkg.version, part);
+const changelogPath = join(root, "CHANGELOG.md");
+let changelog;
+try {
+	// The date where the release is made, as YYYY-MM-DD.
+	changelog = releaseUnreleased(readFileSync(changelogPath, "utf8"), next, new Date().toLocaleDateString("en-CA"));
+} catch (error) {
+	console.error(`${prefix}vision: ${error.message}`);
+	process.exit(1);
+}
 console.log(`${prefix}vision: ${pkg.version} → ${next} (${decision.count} file(s) changed since ${decision.tag})`);
 if (!check) {
 	pkg.version = next;
@@ -71,6 +84,7 @@ if (!check) {
 	lock.version = next;
 	if (lock.packages?.[""]) lock.packages[""].version = next;
 	writeFileSync(lockPath, `${JSON.stringify(lock, null, 2)}\n`);
+	writeFileSync(changelogPath, changelog);
 }
 console.log(`VISION_RELEASE=${next}`);
 console.log(`${prefix}Next: commit "chore: bump version to ${next}", git tag v${next}, push main, then push the tag on its own.`);

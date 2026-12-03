@@ -733,7 +733,7 @@ struct OnboardingView: View {
 
 // MARK: - Setup
 
-private struct SettingsBlock<Content: View>: View {
+struct SettingsBlock<Content: View>: View {
     let title: String
     var hint = ""
     @ViewBuilder var content: Content
@@ -807,14 +807,6 @@ struct SetupView: View {
     @Environment(AppModel.self) private var model
     @State private var form = ConnectionForm()
 
-    /// "Vision 0.1.0 (12)" in a released build; a development build has no bundle version to show.
-    private static var versionLine: String {
-        let info = Bundle.main.infoDictionary
-        guard let version = info?["CFBundleShortVersionString"] as? String else { return "Vision, development build" }
-        let build = info?["CFBundleVersion"] as? String
-        return "Vision \(version)" + (build.map { " (\($0))" } ?? "")
-    }
-
     var body: some View {
         @Bindable var model = model
         ScrollView {
@@ -839,6 +831,7 @@ struct SetupView: View {
                         SwitchRow(title: "Nudge me inside a chat", hint: "Not built yet.", isOn: .constant(false), enabled: false)
                     }
                 }
+                SettingsBlock(title: "Updates") { UpdateRows() }
                 SettingsBlock(title: "General") {
                     VStack(spacing: 0) {
                         AppearanceRow(selection: $model.appearance)
@@ -846,7 +839,6 @@ struct SetupView: View {
                         SwitchRow(title: "Open Vision at login", hint: "Needs a packaged build; not available in this one.", isOn: .constant(false), enabled: false)
                     }
                     Button("Run setup again") { model.runSetupAgain() }.buttonStyle(QuietButtonStyle()).padding(.leading, -8)
-                    Text(Self.versionLine).font(.vMeta).foregroundStyle(P.textSecondary).textSelection(.enabled).padding(.top, 6)
                 }
             }
             .frame(maxWidth: 600, alignment: .leading)

@@ -6,7 +6,8 @@ cd "$(dirname "$0")/.."
 swift build -c "${1:-debug}" >&2
 APP=".build/Vision.app"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp ../CHANGELOG.md "$APP/Contents/Resources/CHANGELOG.md"
 cp ".build/${1:-debug}/Vision" "$APP/Contents/MacOS/Vision"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

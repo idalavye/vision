@@ -2,7 +2,8 @@
 
 Vision's core is a small kernel and the extensions that run on it. The kernel knows what a task is and nothing about
 any one service. GitLab, Jira, Slack, GitHub, the chat assistant and the session readers are all extensions, and each
-gets the same API. This page describes the kernel; [extensions.md](extensions.md) describes how to write an extension.
+gets the same API. This page describes the kernel; [extensions.md](extensions.md) describes how to write an extension. Checking for
+a new version of the app is not the core's job: see [updates.md](updates.md).
 
 ```
 ┌──────────────────────────── macOS app (Swift) ────────────────────────────┐
