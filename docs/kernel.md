@@ -100,6 +100,7 @@ extension. `extensions.list` reports each extension with its `error`, methods, w
     webhooks/token           the custom webhook token, mode 0600
     pi/link.json             port and token for pi sessions, mode 0600, only while Vision runs and is installed in pi
     pi/messages.json         the newest message each pi session sent, mode 0600
+    gitlab/webhook-token     GitLab's webhook secret, mode 0600
 ```
 
 ## JSON-RPC
@@ -145,10 +146,13 @@ concurrently and each reply carries its request's `id`.
 | `pi.status` | pi | `{ available, installed, outdated, path, connected, messages }`: whether Vision's extension is in pi, the ids of the sessions that can receive, and the newest message of each session that sent one. |
 | `pi.send` | pi | `{ sessionId, text, taskId? }` → `{ queued, tasks }`. Hands one prompt to a connected session and records it in the flow of `taskId` and of the tasks the session belongs to. An error means it was not recorded. |
 | `pi.install`, `pi.uninstall` | pi | Writes or removes Vision's one extension file in pi's folder, and starts or stops listening. Returns `pi.status`. |
+| `gitlab.webhook` | gitlab | `{ on, url, token, lastEventAt }` for GitLab's webhook (instant updates). |
+| `gitlab.setWebhook` | gitlab | `{ on }`. The app keeps the setting and hands it over at each start. |
+| `gitlab.rotateWebhookSecret` | gitlab | Replaces the webhook's secret token. |
 | `gitlab.test`, `slack.test` | gitlab, slack | Checks a token and says who it is, as `{ ok, sentence }`. |
 | `gitlab.connect`, `slack.connect` | gitlab, slack | Starts reading with `{ address?, token }`. The token stays in memory. |
 | `gitlab.disconnect`, `slack.disconnect` | gitlab, slack | Stops reading. |
-| `gitlab.status`, `slack.status` | gitlab, slack | Whether it is connected, as whom, and how much it follows. |
+| `gitlab.status`, `slack.status` | gitlab, slack | Whether it is connected, as whom, and how much it follows. GitLab adds `webhook: { on, lastEventAt }`. |
 | `gitlab.resolve`, `slack.resolve` | gitlab, slack | Turns a pasted link or name into the ref to bind, `{ ref, label }`, after checking it exists. |
 | `gitlab.poll`, `slack.poll` | gitlab, slack | Reads once now instead of waiting for the next round. |
 | `gitlab.threads` | gitlab | A merge request's discussions in order, each with its lines, its notes and its draft reply. |

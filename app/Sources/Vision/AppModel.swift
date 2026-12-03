@@ -54,6 +54,8 @@ final class AppModel {
     var reviewBusy: String?
     /// The tools (GitLab, Slack) whose extension is connected right now.
     var toolsConnected: Set<String> = []
+    /// GitLab's webhook, once GitLab is connected.
+    var gitlabWebhook: GitLabWebhook?
     /// False until the first-run setup has been finished or skipped.
     var onboarded = true
     var onboardingStep = 1
@@ -144,6 +146,7 @@ final class AppModel {
             }
             await startNotifications()
             await applySavedConnection()
+            await applySavedWebhook()
             await applySavedTools()
             await refresh()
         } catch {
@@ -163,6 +166,7 @@ final class AppModel {
             (self.tasks, self.sessions, self.stream, self.sources) = try await (tasks, sessions, stream, sources)
             modelName = try await current.model.flatMap { $0.isEmpty ? nil : $0 }
             piLink = try? await core.call("pi.status")
+            if toolsConnected.contains("gitlab") { gitlabWebhook = try await core.call("gitlab.webhook") }
             if case .task(let id) = route { self.current = try await core.call("tasks.get", ["id": .string(id)]) }
             problem = nil
             loaded = true
@@ -301,8 +305,38 @@ final class AppModel {
         Settings.setSecret(nil, for: "tool_key:\(id)")
         for key in ["address", "keyTail", "connected"] { Settings.set(nil, for: "tools.\(id).\(key)") }
         toolsConnected.remove(id)
+        if id == "gitlab" {
+            await setInstantUpdates(false)
+            Settings.set(nil, for: "tools.gitlab.publicAddress")
+            gitlabWebhook = nil
+        }
         let _: ToolStatus? = try? await core?.call("\(id).disconnect")
         await refresh()
+    }
+
+    /// The switch under GitLab in Settings. The core keeps no settings of its own, so it is told again at each start.
+    func setInstantUpdates(_ on: Bool) async {
+        if on { Settings.setFlag(true, for: "tools.gitlab.webhook") } else { Settings.set(nil, for: "tools.gitlab.webhook") }
+        await webhookCall("gitlab.setWebhook", ["on": .bool(on)])
+    }
+
+    /// Replaces the secret GitLab has to send; the old one stops working at once.
+    func newWebhookSecret() async {
+        await webhookCall("gitlab.rotateWebhookSecret")
+    }
+
+    private func applySavedWebhook() async {
+        if Settings.flag("tools.gitlab.webhook") { await webhookCall("gitlab.setWebhook", ["on": true]) }
+    }
+
+    private func webhookCall(_ method: String, _ params: [String: JSON] = [:]) async {
+        guard let core else { return }
+        do {
+            gitlabWebhook = try await core.call(method, params)
+            await refresh()
+        } catch {
+            problem = error.localizedDescription
+        }
     }
 
     /// Hands each connected tool its saved token again. The extensions keep tokens in memory only.

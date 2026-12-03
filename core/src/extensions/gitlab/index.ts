@@ -2,13 +2,15 @@ import { join } from "node:path";
 import type { VisionAPI } from "../../api.js";
 import { syncAsks } from "./asks.js";
 import { clip, loadJson, message, param, saveJson, serviceAddress } from "../shared.js";
+import { instantUpdates } from "./webhook.js";
 
 /**
  * GitLab. Reads the merge requests your tasks bind and writes what happens on them into those tasks: comments and
  * review comments, approvals, new commits, the pipeline's verdict, merged or closed.
  *
  * Following needs only the `read_api` scope, and it polls, so it works from behind a firewall with no webhook to set
- * up. The app keeps the token in the Keychain and hands it over with `gitlab.connect`.
+ * up. A project webhook can be added for instant updates (see webhook.ts). The app keeps the token in the Keychain and
+ * hands it over with `gitlab.connect`.
  *
  * Reviewing: `gitlab.threads` reads a merge request's discussions in order, with the lines each one is about and a
  * draft reply kept beside it. `gitlab.reply`, `gitlab.setResolved`, `gitlab.approve` and `gitlab.unapprove` are the
@@ -194,8 +196,8 @@ export default function gitlab(vision: VisionAPI): void {
 		return all;
 	}
 
-	/** Reads every bound merge request once and delivers what is new since the last look. */
-	async function poll(): Promise<{ checked: number; delivered: number; problems: string[] }> {
+	/** Reads every bound merge request once, or those `wanted` picks, and delivers what is new since the last look. */
+	async function poll(wanted?: (key: string) => boolean): Promise<{ checked: number; delivered: number; problems: string[] }> {
 		const conn = connection;
 		if (!conn || busy) return { checked: 0, delivered: 0, problems: [] };
 		busy = true;
@@ -216,6 +218,10 @@ export default function gitlab(vision: VisionAPI): void {
 				const parsed = parseMergeRequest(ref);
 				// A bare `!482` names no project; it stays a label until it is bound again from a link.
 				if (!parsed) continue;
+				if (wanted && !wanted(ref.toLowerCase())) {
+					if (hooks.hasRead(ref.toLowerCase())) followed += 1;
+					continue;
+				}
 				try {
 				const mr = await fetchMergeRequest(conn, parsed.project, parsed.iid);
 				// Each note with its discussion, the note that opened it and the one it follows. System notes are not part of
@@ -286,7 +292,9 @@ export default function gitlab(vision: VisionAPI): void {
 					seen,
 					read: (page) => call<Discussion[]>(conn, `${mrPath(parsed.project, parsed.iid)}/discussions?per_page=100&page=${page}`),
 				});
+				hooks.wasRead(key, true);
 				} catch (error) {
+					hooks.wasRead(ref.toLowerCase(), false);
 					problems.push(message(error));
 				}
 			}
@@ -354,11 +362,13 @@ export default function gitlab(vision: VisionAPI): void {
 	}
 
 	const every = Number(process.env.VISION_GITLAB_POLL_MS ?? 30_000);
-	const timer = setInterval(() => void poll().catch(() => undefined), every);
+	const hooks = instantUpdates(vision, { every, connected: () => connection !== undefined, busy: () => busy, read: (wanted) => poll(wanted) });
+	const timer = setInterval(() => void poll(hooks.due).catch(() => undefined), every);
 	timer.unref();
 	vision.on("shutdown", () => clearInterval(timer));
 
-	const status = () =>
+	const status = () => ({ ...account(), webhook: hooks.status() });
+	const account = () =>
 		connection
 			? { connected: true, address: connection.address, user: connection.user.username, name: connection.user.name, followed, error: lastError || null }
 			: { connected: false, address: null, user: null, name: null, followed: 0, error: null };
@@ -369,7 +379,7 @@ export default function gitlab(vision: VisionAPI): void {
 		status: () => {
 			if (!connection) return { on: false, detail: "Not connected. Add a token in Settings." };
 			const count = followed === 1 ? "one merge request" : `${followed} merge requests`;
-			const detail = `Connected as @${connection.user.username}. Checks ${count} every ${Math.round(every / 1000)} seconds.`;
+			const detail = `Connected as @${connection.user.username}. ${hooks.listening(count)}`;
 			return lastError ? { on: followed > 0, detail: `${detail} Problem: ${lastError}` } : { on: true, detail };
 		},
 	});
