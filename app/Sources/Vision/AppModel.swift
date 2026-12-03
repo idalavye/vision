@@ -22,7 +22,12 @@ final class AppModel {
 
     static let shared = AppModel()
 
-    var route: Route = .home
+    var route: Route = .home {
+        // Coming back to a task by any way in, with news on it: read its flow again, which marks it seen.
+        didSet {
+            if case .task(let id) = route, route != oldValue, (tasks.first { $0.id == id }?.unreadCount ?? 0) > 0 { Task { await refresh() } }
+        }
+    }
     var tasks: [VTask] = []
     var sessions: [AgentSession] = []
     var stream: [FlowEvent] = []
@@ -58,6 +63,22 @@ final class AppModel {
         }
     }
 
+    /// Settings → Interruptions: whether macOS is told about news, and about which.
+    var notificationsOn = true {
+        didSet {
+            guard notificationsOn != oldValue else { return }
+            Settings.setFlag(notificationsOn, for: "notify.enabled")
+            if notificationsOn { Task { notificationPermission = await SystemNotifications.ask() ?? notificationPermission } }
+        }
+    }
+    var notifyOnlyNeeded = false {
+        didSet { if notifyOnlyNeeded != oldValue { Settings.setFlag(notifyOnlyNeeded, for: "notify.onlyNeeded") } }
+    }
+    var notificationPermission = NotificationPermission.notAsked
+    /// The newest event already considered for a notification; nil until the core has said where things stand.
+    @ObservationIgnored var announcedThrough: Int?
+    @ObservationIgnored let batch = NewsBatch()
+
     /// The task rail folded down to a strip.
     var railCollapsed = false {
         didSet { if railCollapsed != oldValue { Settings.setFlag(railCollapsed, for: "rail.collapsed") } }
@@ -71,7 +92,7 @@ final class AppModel {
     }
 
     @ObservationIgnored var onNotchToggle: ((Bool) -> Void)?
-    private var core: CoreClient?
+    private(set) var core: CoreClient?
 
     var waiting: [VTask] { tasks.filter { $0.state == .waiting } }
     var later: [VTask] { tasks.filter { $0.state == .later } }
@@ -109,6 +130,7 @@ final class AppModel {
             core = try CoreClient(node: node, script: script) { [weak self] _ in
                 Task { @MainActor in await self?.refresh() }
             }
+            await startNotifications()
             await applySavedConnection()
             await applySavedTools()
             await refresh()
@@ -131,6 +153,7 @@ final class AppModel {
             if case .task(let id) = route { self.current = try await core.call("tasks.get", ["id": .string(id)]) }
             problem = nil
             loaded = true
+            await noticeNews()
         } catch {
             problem = error.localizedDescription
         }

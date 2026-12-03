@@ -44,6 +44,10 @@ struct FlowEvent: Codable, Identifiable, Hashable, Sendable {
     var at: String
     /// Present on the cross-task stream only.
     var taskId: String?
+    /// On the stream: it arrived from outside and has not been seen.
+    var unread: Bool?
+    /// On unread events: it was written as one that needs the engineer.
+    var wakes: Bool?
 }
 
 /// A Vision task: the core item everything else binds to. Named `VTask` because `Task` is Swift's.
@@ -56,6 +60,9 @@ struct VTask: Codable, Identifiable, Hashable, Sendable {
     var updatedAt: String
     var bindings: [Binding]
     var flow: [FlowEvent]?
+    /// Events from outside that arrived since the flow was last seen.
+    var unread: Int?
+    var unreadCount: Int { unread ?? 0 }
 }
 
 struct AgentSession: Codable, Identifiable, Hashable, Sendable {

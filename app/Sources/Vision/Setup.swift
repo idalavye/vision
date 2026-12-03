@@ -712,7 +712,7 @@ private struct SettingsBlock<Content: View>: View {
     }
 }
 
-private struct SwitchRow: View {
+struct SwitchRow: View {
     let title: String
     let hint: String
     @SwiftUI.Binding var isOn: Bool
@@ -762,7 +762,7 @@ struct SetupView: View {
                     VStack(spacing: 0) {
                         SwitchRow(title: "Open the notch", hint: "A strip at the top of the screen that opens on what is waiting.", isOn: $model.notchEnabled)
                         Rectangle().fill(P.border).frame(height: 1)
-                        SwitchRow(title: "Send a macOS notification", hint: "Not built yet.", isOn: .constant(false), enabled: false)
+                        NotificationRows()
                         Rectangle().fill(P.border).frame(height: 1)
                         SwitchRow(title: "Nudge me inside a chat", hint: "Not built yet.", isOn: .constant(false), enabled: false)
                     }

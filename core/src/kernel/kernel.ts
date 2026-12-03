@@ -169,6 +169,14 @@ export class Kernel {
 			),
 		);
 		own("events.recent", (p) => store.recentEvents(typeof p.limit === "number" ? p.limit : 20));
+		own("events.unread", (p) => store.unreadEvents(typeof p.after === "number" ? p.after : 0));
+		own("tasks.markSeen", (p) => {
+			const id = str(p, "id");
+			found(store.getTask(id), id);
+			// Reading changes no task, so only the app hears of it, and only when something was unread.
+			if (store.markSeen(id, typeof p.upTo === "number" ? p.upTo : undefined)) this.rpc.notify("tasks.changed", { id });
+			return store.getTask(id);
+		});
 		own("sessions.list", () => this.sessions());
 	}
 

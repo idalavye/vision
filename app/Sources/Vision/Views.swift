@@ -264,11 +264,19 @@ struct TaskRow: View {
             Task { await model.open(task.id) }
         } content: {
             HStack(spacing: spelled ? 12 : 10) {
-                IDChip(text: task.id).frame(minWidth: 38)
+                IDChip(text: task.id)
+                    .overlay(alignment: .topTrailing) {
+                        if task.unreadCount > 0 {
+                            UnreadBadge(count: task.unreadCount).offset(x: 7, y: -7).accessibilityLabel("\(task.unreadCount) unread")
+                        }
+                    }
+                    .frame(minWidth: 38)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(task.title).font(.vRowTitle).lineLimit(1)
                     if !task.last.isEmpty {
-                        Text(task.last).font(.vMeta).foregroundStyle(P.textSecondary).lineLimit(1)
+                        // With something unread the line reads as new.
+                        Text(task.last).font(.vMeta.weight(task.unreadCount > 0 ? .semibold : .regular))
+                            .foregroundStyle(task.unreadCount > 0 ? P.text : P.textSecondary).lineLimit(1)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -374,6 +382,12 @@ struct TaskRail: View {
     private var strip: some View {
         VStack(spacing: 12) {
             toggle
+                .overlay(alignment: .topTrailing) {
+                    if model.unreadTasks > 0 {
+                        UnreadBadge(count: model.unreadTasks).offset(x: 6, y: -5)
+                            .accessibilityLabel("\(model.unreadTasks) task\(model.unreadTasks == 1 ? " has" : "s have") something unread")
+                    }
+                }
             if !model.waiting.isEmpty {
                 IDChip(text: "\(model.waiting.count)").help("\(model.headline)")
             }
@@ -403,6 +417,12 @@ struct TaskRail: View {
                         Rows(items: model.waiting) { TaskRow(task: $0, compact: true, current: $0.id == openID) }
                         GroupLabel(title: "Can wait", count: model.later.count).padding(.top, 14)
                         Rows(items: model.later) { TaskRow(task: $0, compact: true, current: $0.id == openID) }
+                        // A done task is not listed here, unless it has news: the badge must lead somewhere.
+                        let news = model.done.filter { $0.unreadCount > 0 }
+                        if !news.isEmpty {
+                            GroupLabel(title: "Done, with something new", count: news.count).padding(.top, 14)
+                            Rows(items: news) { TaskRow(task: $0, compact: true, current: $0.id == openID) }
+                        }
                         HStack(spacing: 8) {
                             Circle().fill(P.success).frame(width: 6, height: 6)
                             Text("Live on your tasks").fontWeight(.semibold)
@@ -475,10 +495,15 @@ private struct StreamRow: View {
             if let id = event.taskId { Task { await model.open(id) } }
         } content: {
             HStack(spacing: 10) {
-                if let id = event.taskId { IDChip(text: id).frame(minWidth: 38) }
+                if let id = event.taskId {
+                    IDChip(text: id)
+                        .overlay(alignment: .topTrailing) { if event.unread == true { UnreadDot().offset(x: 4, y: -4) } }
+                        .frame(minWidth: 38)
+                }
                 (Text(event.kind + ". ").fontWeight(.semibold) + Text(event.text)).font(.vBody).lineLimit(1)
                 Spacer(minLength: 8)
-                Text(Rel.ago(event.at)).font(.vMeta).foregroundStyle(P.textSecondary)
+                Text(Rel.ago(event.at)).font(.vMeta.weight(event.unread == true ? .semibold : .regular))
+                    .foregroundStyle(event.unread == true ? P.primary : P.textSecondary)
             }
         }
         .transition(.asymmetric(insertion: .opacity.combined(with: .move(edge: .top)), removal: .opacity))

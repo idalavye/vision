@@ -96,5 +96,7 @@ export function seedSample(store: Store): void {
 		for (const [kind, source, who, text, note] of sample.flow) store.addEvent(task.id, { kind, source, who, text, note: note ?? null });
 		// addEvent keeps the state; restore the sample's own.
 		store.setState(task.id, sample.state);
+		// Sample history is where things stand, not news.
+		store.markSeen(task.id);
 	}
 }

@@ -96,8 +96,59 @@ enum Snapshotter {
                 write(notch, to: folder.appendingPathComponent("notch-\(open ? "open" : "idle")-\(suffix).png"))
             }
         }
+        // Last, because it writes into tasks the pictures above show as they were seeded.
+        await unread(to: folder, model: model)
         try? FileManager.default.removeItem(at: scratch)
         NSApp.terminate(nil)
+    }
+
+    /// News on a few tasks (open, quiet and done ones), and the notification settings, which sit below the fold.
+    private static func unread(to folder: URL, model: AppModel) async {
+        let news: [(task: String, source: String, who: String, text: String)] = [
+            ("T-6", "gitlab", "Elif", "“Does the retry cover a 502?”"),
+            ("T-6", "slack", "Selin · #payments-eng", "“Still timing out on staging.”"),
+            ("T-6", "gitlab", "Pipeline", "Failed on !476."),
+            ("T-1", "session", "PAY-1287 · pi", "All 12 capture retry tests pass."),
+            ("T-3", "gitlab", "Elif", "Merged !489."),
+        ]
+        model.route = .home
+        let _: VTask? = try? await model.core?.call("tasks.setState", ["id": "T-3", "state": "done"])
+        for event in news {
+            let _: VTask? = try? await model.core?.call("tasks.addEvent", [
+                "id": .string(event.task), "kind": "Update", "source": .string(event.source), "who": .string(event.who), "text": .string(event.text),
+            ])
+        }
+        await model.refresh()
+
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let suffix = appearance == .aqua ? "light" : "dark"
+            let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 760), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            window.appearance = NSAppearance(named: appearance)
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            let host = NSHostingView(rootView: RootView().environment(model))
+            window.contentView = host
+            func picture(_ name: String, height: CGFloat = 760) async {
+                window.setContentSize(CGSize(width: 1200, height: height))
+                try? await Task.sleep(for: .milliseconds(700))
+                write(host.superview ?? host, to: folder.appendingPathComponent("\(name)-\(suffix).png"))
+            }
+
+            model.route = .home
+            await picture("unread-home")
+            // The whole rail, down to the stream.
+            await picture("unread-rail", height: 1100)
+            model.railCollapsed = true
+            await picture("unread-folded")
+            model.railCollapsed = false
+            model.route = .tasks
+            await picture("unread-tasks")
+            model.route = .setup
+            await picture("settings-interruptions", height: 1500)
+            model.notificationPermission = .denied
+            await picture("settings-interruptions-denied", height: 1500)
+            model.notificationPermission = .notAsked
+        }
     }
 
     /// `Vision --icon <folder>` draws the app icon at every size macOS asks for, as an .iconset folder for `iconutil`.
