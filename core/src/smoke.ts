@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { Store } from "./kernel/store.js";
+import { smokeImages } from "./smoke.images.js";
 import { smokeJira } from "./smoke.jira.js";
 import { smokePi } from "./smoke.pi.js";
 
@@ -1107,6 +1108,7 @@ try {
 		const reopened = await call<{ text: string }>("chat.send", { text: `Reopen ${closing.id} for me` });
 		const afterReopen = await call<{ state: string }>("tasks.get", { id: closing.id });
 		check("through Anthropic the same tool puts it back", sawTools.includes("set_task_state") && afterReopen.state === "waiting" && reopened.text.includes("is now waiting on the engineer."), `${afterReopen.state}: ${reopened.text}`);
+		await smokeImages({ call, check, anthropicBody: () => sawAnthropicBody });
 	} finally {
 		fake.close();
 	}

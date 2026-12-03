@@ -48,6 +48,8 @@ final class AppModel {
     /// An event the task on screen should bring into view and mark, until it has.
     var eventToShow: Int?
     var chat: [ChatMessage] = []
+    /// Images sent from a task's message box in this run, by the flow event they went with. The store keeps no images.
+    var taskImages: [Int: [Attachment]] = [:]
     /// Why the core is unavailable, when it is.
     var problem: String?
     /// Why the last question about a task got no answer.
@@ -524,17 +526,22 @@ final class AppModel {
     // MARK: - Tasks
 
     /// Writes your message into the task's flow, asks the assistant about the task, and writes its answer after it.
-    func ask(about task: VTask, _ text: String) async {
+    func ask(about task: VTask, _ text: String, images: [Attachment] = []) async {
         guard let core else { return }
         struct Answer: Decodable, Sendable { let text: String }
         taskProblem = nil
         do {
-            let _: VTask = try await core.call("tasks.addEvent", ["id": .string(task.id), "kind": "Note", "source": "you", "who": "You", "text": .string(text)])
+            let count = "\(images.count) image\(images.count == 1 ? "" : "s")"
+            var event: [String: JSON] = ["id": .string(task.id), "kind": "Note", "source": "you", "who": "You", "text": .string(text.isEmpty ? "Sent \(count)." : text)]
+            if !images.isEmpty && !text.isEmpty { event["note"] = .string("\(count) attached") }
+            let noted: VTask = try await core.call("tasks.addEvent", event)
+            if !images.isEmpty, let id = noted.flow?.last(where: { $0.source == "you" })?.id { taskImages[id] = images }
             await refresh()
             let recent = (task.flow ?? []).suffix(6).map { "\($0.who): \($0.text)" }.joined(separator: "\n")
             let bound = task.bindings.map { "\($0.kind.rawValue) \($0.ref) (\($0.label))" }.joined(separator: ", ")
-            let prompt = "About task \(task.id) “\(task.title)”. Bound: \(bound). Recent events:\n\(recent)\n\nThe engineer says: \(text)"
-            let answer: Answer = try await core.call("chat.send", ["text": .string(prompt)])
+            let said = text.isEmpty ? "The engineer sent \(count) without any words." : "The engineer says: \(text)"
+            let prompt = "About task \(task.id) “\(task.title)”. Bound: \(bound). Recent events:\n\(recent)\n\n\(said)"
+            let answer: Answer = try await core.call("chat.send", chatParams(prompt, images))
             let _: VTask = try await core.call("tasks.addEvent", ["id": .string(task.id), "kind": "Answer", "source": "vision", "who": "Vision", "text": .string(answer.text)])
             await refresh()
         } catch {
@@ -648,9 +655,14 @@ final class AppModel {
 
     // MARK: - Chat
 
+    /// `chat.send`'s params. A message without images is sent as it always was.
+    private func chatParams(_ text: String, _ images: [Attachment]) -> [String: JSON] {
+        images.isEmpty ? ["text": .string(text)] : ["text": .string(text), "images": .array(images.map(\.param))]
+    }
+
     /// Free chat: one message to the assistant, one answer back. From Home the page first gives way to the chat: the
     /// message box glides to the bottom, then your message lands, then a placeholder holds the answer's place.
-    func send(_ text: String) async {
+    func send(_ text: String, images: [Attachment] = []) async {
         struct Answer: Decodable, Sendable { let text: String }
         let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         func pause(_ milliseconds: Int) async {
@@ -660,7 +672,7 @@ final class AppModel {
             withAnimation(still ? nil : .spring(duration: 0.55, bounce: 0.1)) { route = .chat }
             await pause(360)
         }
-        withAnimation(still ? nil : .spring(duration: 0.4, bounce: 0.15)) { chat.append(ChatMessage(role: .user, text: text)) }
+        withAnimation(still ? nil : .spring(duration: 0.4, bounce: 0.15)) { chat.append(ChatMessage(role: .user, text: text, images: images)) }
         await pause(260)
         let placeholder = ChatMessage(role: .assistant, text: "Thinking", pending: true)
         withAnimation(still ? nil : .easeOut(duration: 0.3)) { chat.append(placeholder) }
@@ -668,7 +680,7 @@ final class AppModel {
         let reply: ChatMessage
         if let core {
             do {
-                let answer: Answer = try await core.call("chat.send", ["text": .string(text)])
+                let answer: Answer = try await core.call("chat.send", chatParams(text, images))
                 reply = ChatMessage(role: .assistant, text: answer.text)
             } catch {
                 reply = ChatMessage(role: .problem, text: error.localizedDescription)

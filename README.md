@@ -92,7 +92,7 @@ Everything is in one folder in your home directory, the way pi keeps `~/.pi`:
   vision.sqlite                tasks, bindings, events
   extensions/                  your extensions
   extension-data/
-    assistant/durable.sqlite   the assistant's chat sessions (Pi Durable)
+    assistant/durable.sqlite   the assistant's chat sessions (Pi Durable), images you sent included
     webhooks/token             the custom webhook token
 ```
 
