@@ -34,6 +34,8 @@ struct AskDetail: Codable, Hashable, Sendable {
     var excerpt: String?
     /// Why a channel message was matched to the task.
     var reason: String?
+    /// The page to answer on, for what Vision cannot answer itself.
+    var url: String?
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -41,6 +43,7 @@ struct AskDetail: Codable, Hashable, Sendable {
         discussion = try? values.decode(String.self, forKey: .discussion)
         excerpt = try? values.decode(String.self, forKey: .excerpt)
         reason = try? values.decode(String.self, forKey: .reason)
+        url = try? values.decode(String.self, forKey: .url)
     }
 }
 
@@ -78,8 +81,15 @@ struct AskList: View {
 
 private struct AskLine: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
     let task: String
     let ask: Ask
+
+    /// A Jira issue is answered in Jira: Vision only reads it.
+    private var issue: URL? {
+        guard ask.source == "jira", let url = ask.detail?.url.flatMap(URL.init(string:)), url.scheme == "https" || url.scheme == "http" else { return nil }
+        return url
+    }
 
     /// A merge request discussion is answered on the review screen.
     private var thread: (ref: String, discussion: String)? {
@@ -118,6 +128,9 @@ private struct AskLine: View {
                         Task { await model.openReview(task: task, ref: thread.ref, discussion: thread.discussion) }
                     }
                     .buttonStyle(ActionButtonStyle())
+                } else if let issue {
+                    Button("Done", action: settle).buttonStyle(QuietButtonStyle())
+                    Button("Open issue") { openURL(issue) }.buttonStyle(ActionButtonStyle())
                 } else {
                     Button("Done", action: settle).buttonStyle(ActionButtonStyle())
                 }

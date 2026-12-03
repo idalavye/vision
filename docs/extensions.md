@@ -99,6 +99,10 @@ The app reads one shape of it, from `gitlab`'s events. All of them carry `ref` a
 
 With these the task's flow shows the repository, what a reply answers, and a click opens that thread.
 
+`jira`'s events use the same shape: `ref` is the issue key, `project` the project's name (shown whole), and `url` the
+issue's page, or the comment on it. An ask from `jira` whose `detail.url` is an http(s) address gets an **Open issue**
+button.
+
 ### `vision.asks`
 
 An ask says what a task is waiting on the engineer for. [kernel.md](kernel.md) has how asks move a task.
@@ -275,8 +279,9 @@ Each is an ordinary extension and a reference for writing your own.
 | `webhooks` | `core/src/extensions/webhooks.ts` | A token-protected endpoint that writes into a task's flow |
 | `gitlab` | `core/src/extensions/gitlab/` | Comments, approvals, commits and pipelines on the merge requests your tasks bind, and asks for unanswered threads and failed pipelines |
 | `slack` | `core/src/extensions/slack/` | Threads a task follows always, channels it follows when a message is related, and asks for both |
+| `jira` | `core/src/extensions/jira/` | Status, comments, assignee, priority and due date on the issues your tasks bind, and asks for mentions and reopened issues. Reads only |
 
-`gitlab` and `slack` are the pattern for a service that has to be asked: a token handed over by the app and kept in
+`gitlab`, `slack` and `jira` are the pattern for a service that has to be asked: a token handed over by the app and kept in
 memory, a poll on a timer, a note of what was last seen so only what is new becomes an event, and a `resolve` method
 that turns what a person pastes into the ref a task binds. How to connect them: [integrations.md](integrations.md).
 

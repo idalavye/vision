@@ -42,7 +42,7 @@ Design: [mockups](https://claude.ai/artifact/JwjMhqMhm1QxwX6gGuLeTy) ·
   custom webhooks, and your own.
 - `app/` — the macOS app, in Swift and SwiftUI. Starts the core as a child process and draws the window and the notch.
 
-Docs: [the kernel](docs/kernel.md) · [writing an extension](docs/extensions.md) · [connecting GitLab and Slack](docs/integrations.md) · [contributing](CONTRIBUTING.md) · [releasing](RELEASING.md)
+Docs: [the kernel](docs/kernel.md) · [writing an extension](docs/extensions.md) · [connecting GitLab, Slack and Jira](docs/integrations.md) · [contributing](CONTRIBUTING.md) · [releasing](RELEASING.md)
 
 ## Run
 

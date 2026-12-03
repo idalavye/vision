@@ -11,6 +11,31 @@ enum Snapshotter {
         return URL(fileURLWithPath: arguments[flag + 1])
     }
 
+    /// The tool whose form a render of Settings shows open.
+    static var openTool = "gitlab"
+
+    /// What the Jira extension writes into a task, on the sample task that binds PAY-1312.
+    private static func sampleJira(into model: AppModel) {
+        let clock = ISO8601DateFormatter()
+        clock.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let ago = { (minutes: Double) in clock.string(from: .now.addingTimeInterval(-minutes * 60)) }
+        let page = "https://yourteam.atlassian.net/browse/PAY-1312"
+        let about = #""ref":"PAY-1312","project":"Payments / Checkout","url":"\#(page)""#
+        let events = """
+        [{"id":9001,"kind":"Status","source":"jira","who":"Elif","text":"PAY-1312 moved from In Progress to In Review.","note":"Refund 500 on partial capture","detail":{\(about)},"at":"\(ago(40))"},
+         {"id":9002,"kind":"Mention","source":"jira","who":"Elif","text":"“@you can you check the rounding before this ships?”","note":"On PAY-1312 Refund 500 on partial capture","detail":{\(about)},"at":"\(ago(12))"}]
+        """
+        let ask = """
+        {"id":9001,"key":"issue:PAY-1312:comment:1","source":"jira","text":"Answer Elif on PAY-1312","detail":{"ref":"PAY-1312","url":"\(page)","excerpt":"@you can you check the rounding before this ships?"},"openedAt":"\(ago(12))"}
+        """
+        let decoder = JSONDecoder()
+        guard let added = try? decoder.decode([FlowEvent].self, from: Data(events.utf8)), let asked = try? decoder.decode(Ask.self, from: Data(ask.utf8)) else { return }
+        guard var shown = model.current else { return }
+        shown.flow = (shown.flow ?? []) + added
+        shown.asks = [asked] + (shown.asks ?? [])
+        model.current = shown
+    }
+
     /// Call before anything starts the core: a snapshot run gets its own throwaway data folder (it seeds sample tasks,
     /// so never the real one), any free port for webhooks, and settings that stay in memory.
     static func isolate() {
@@ -127,6 +152,30 @@ enum Snapshotter {
             model.toolsConnected = connectedBefore
             model.sources = sourcesBefore
             model.gitlabWebhook = nil
+
+            // A task with what Jira brings: its events and an ask answered in Jira. Taller, so the flow is in the picture.
+            if let task = model.tasks.first(where: { $0.bindings.contains { $0.kind == .jira && $0.ref == "PAY-1312" } }) {
+                model.route = .home
+                window.setContentSize(CGSize(width: 1200, height: 1100))
+                await model.open(task.id)
+                sampleSessions(into: model)
+                try? await Task.sleep(for: .milliseconds(300))
+                sampleJira(into: model)
+                try? await Task.sleep(for: .milliseconds(700))
+                write(host.superview ?? host, to: folder.appendingPathComponent("task-jira-\(suffix).png"))
+                window.setContentSize(CGSize(width: 1200, height: 760))
+            }
+
+            // Settings with the Jira form open, in a window tall enough to show it.
+            openTool = "jira"
+            model.route = .home
+            try? await Task.sleep(for: .milliseconds(300))
+            window.setContentSize(CGSize(width: 1200, height: 1400))
+            model.route = .setup
+            try? await Task.sleep(for: .milliseconds(700))
+            write(host.superview ?? host, to: folder.appendingPathComponent("setup-jira-\(suffix).png"))
+            openTool = "gitlab"
+            window.setContentSize(CGSize(width: 1200, height: 760))
 
             // Home with the rail folded away.
             model.route = .home

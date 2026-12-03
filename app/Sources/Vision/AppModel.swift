@@ -52,7 +52,7 @@ final class AppModel {
     var reviewThread: String?
     var reviewProblem: String?
     var reviewBusy: String?
-    /// The tools (GitLab, Slack) whose extension is connected right now.
+    /// The tools (GitLab, Slack, Jira) whose extension is connected right now.
     var toolsConnected: Set<String> = []
     /// GitLab's webhook, once GitLab is connected.
     var gitlabWebhook: GitLabWebhook?
@@ -251,40 +251,46 @@ final class AppModel {
 
     private struct ToolStatus: Decodable, Sendable { let connected: Bool }
 
-    /// "GitLab and Slack are connected." for the summary line.
+    /// "GitLab, Slack and Jira are connected." for the summary line.
     var toolsSummary: String {
         let names = Tool.all.filter { toolsConnected.contains($0.id) }.map(\.name)
         let missing = Tool.all.filter { !toolsConnected.contains($0.id) }.map(\.name)
+        func list(_ items: [String]) -> String {
+            items.count < 3 ? items.joined(separator: " and ") : items.dropLast().joined(separator: ", ") + " and " + (items.last ?? "")
+        }
+        func verb(_ items: [String]) -> String { items.count == 1 ? "is" : "are" }
         switch (names.isEmpty, missing.isEmpty) {
-        case (true, _): return "\(missing.joined(separator: " and ")) are not connected yet. Add them in Settings."
-        case (false, true): return "\(names.joined(separator: " and ")) are connected."
-        default: return "\(names.joined(separator: " and ")) connected. \(missing.joined(separator: " and ")) not yet."
+        case (true, _): return "\(list(missing)) \(verb(missing)) not connected yet. Add them in Settings."
+        case (false, true): return "\(list(names)) \(verb(names)) connected."
+        default: return "\(list(names)) connected. \(list(missing)) not yet."
         }
     }
 
-    private func toolParams(_ id: String, address: String, typedToken: String) -> [String: JSON] {
+    private func toolParams(_ id: String, address: String, email: String, typedToken: String) -> [String: JSON] {
         var params: [String: JSON] = ["address": .string(address)]
+        if !email.isEmpty { params["email"] = .string(email) }
         if let token = typedToken.isEmpty ? Settings.secret("tool_key:\(id)") : typedToken { params["token"] = .string(token) }
         return params
     }
 
     /// The Test button. A typed token is tested as typed; otherwise the saved one is.
-    func testTool(_ id: String, address: String, typedToken: String) async -> ToolAnswer {
+    func testTool(_ id: String, address: String, email: String = "", typedToken: String) async -> ToolAnswer {
         guard let core else { return ToolAnswer(ok: false, sentence: problem ?? "Vision's core is not running.") }
         do {
-            return try await core.call("\(id).test", toolParams(id, address: address, typedToken: typedToken))
+            return try await core.call("\(id).test", toolParams(id, address: address, email: email, typedToken: typedToken))
         } catch {
             return ToolAnswer(ok: false, sentence: error.localizedDescription)
         }
     }
 
     /// Connects a tool. Nothing is saved until its extension has accepted the token. Returns why it failed, or nil.
-    func connectTool(_ id: String, address: String, typedToken: String) async -> String? {
+    func connectTool(_ id: String, address: String, email: String = "", typedToken: String) async -> String? {
         guard let core else { return problem ?? "Vision's core is not running." }
         do {
-            let status: ToolStatus = try await core.call("\(id).connect", toolParams(id, address: address, typedToken: typedToken))
+            let status: ToolStatus = try await core.call("\(id).connect", toolParams(id, address: address, email: email, typedToken: typedToken))
             guard status.connected else { return "It did not connect." }
             Settings.set(address.isEmpty ? nil : address, for: "tools.\(id).address")
+            Settings.set(email.isEmpty ? nil : email, for: "tools.\(id).email")
             Settings.setFlag(true, for: "tools.\(id).connected")
             toolsConnected.insert(id)
             if !typedToken.isEmpty {
@@ -303,7 +309,7 @@ final class AppModel {
     /// Forgets a tool on this Mac: its token and address. Its extension stops reading.
     func disconnectTool(_ id: String) async {
         Settings.setSecret(nil, for: "tool_key:\(id)")
-        for key in ["address", "keyTail", "connected"] { Settings.set(nil, for: "tools.\(id).\(key)") }
+        for key in ["address", "email", "keyTail", "connected"] { Settings.set(nil, for: "tools.\(id).\(key)") }
         toolsConnected.remove(id)
         if id == "gitlab" {
             await setInstantUpdates(false)
@@ -345,7 +351,7 @@ final class AppModel {
         for tool in Tool.all where Settings.flag("tools.\(tool.id).connected") {
             guard let token = Settings.secret("tool_key:\(tool.id)") else { continue }
             do {
-                let status: ToolStatus = try await core.call("\(tool.id).connect", ["address": .string(tool.address), "token": .string(token)])
+                let status: ToolStatus = try await core.call("\(tool.id).connect", toolParams(tool.id, address: tool.address, email: tool.email, typedToken: token))
                 if status.connected { toolsConnected.insert(tool.id) }
             } catch {
                 problem = "\(tool.name) could not be reconnected: \(error.localizedDescription)"

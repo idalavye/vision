@@ -334,6 +334,8 @@ struct Tool: Identifiable, Hashable {
     /// What the token must be allowed to do.
     let tokenHelp: String
     let linkTitle: String
+    /// Jira has no address to assume, and its Cloud signs in with an email beside the token.
+    var asksEmail = false
 
     static let gitlab = Tool(
         id: "gitlab", name: "GitLab", hint: "Merge requests: comments, approvals, new commits and pipelines.",
@@ -346,14 +348,22 @@ struct Tool: Identifiable, Hashable {
         tokenHelp: "Scopes: channels:history, groups:history, channels:read, groups:read, users:read. Vision only reads.",
         linkTitle: "Create a Slack app"
     )
-    static let all = [gitlab, slack]
+    static let jira = Tool(
+        id: "jira", name: "Jira", hint: "Issues your tasks bind: status, comments, assignee, priority and due date.",
+        tokenLabel: "API token or personal access token", tokenPlaceholder: "Paste the token",
+        tokenHelp: "Jira Cloud: an API token created without scopes. Data Center: a personal access token. Vision only reads.",
+        linkTitle: "Create a Jira Cloud API token", asksEmail: true
+    )
+    static let all = [gitlab, slack, jira]
 
     @MainActor var address: String { Settings.string("tools.\(id).address") ?? "" }
+    @MainActor var email: String { Settings.string("tools.\(id).email") ?? "" }
     @MainActor var tokenMask: String? { Settings.string("tools.\(id).keyTail").map { String(repeating: "•", count: 16) + $0 } }
 
     /// Where the token is made.
     func link(address: String) -> URL? {
         if id == "slack" { return URL(string: "https://api.slack.com/apps") }
+        if id == "jira" { return URL(string: "https://id.atlassian.com/manage-profile/security/api-tokens") }
         let base = address.trimmingCharacters(in: .whitespaces).isEmpty ? defaultAddress : address.trimmingCharacters(in: .whitespaces)
         return URL(string: base.hasSuffix("/") ? String(base.dropLast()) : base).map { $0.appendingPathComponent("-/user_settings/personal_access_tokens") }
     }
@@ -365,6 +375,7 @@ struct Tool: Identifiable, Hashable {
 final class ToolForm {
     var open: String?
     var address = ""
+    var email = ""
     var token = ""
     var replacing = false
     var busy = false
@@ -376,6 +387,7 @@ final class ToolForm {
     func toggle(_ tool: Tool) {
         open = open == tool.id ? nil : tool.id
         address = tool.address
+        email = tool.email
         token = ""
         replacing = false
         sentence = nil
@@ -384,7 +396,7 @@ final class ToolForm {
 
     func test(_ tool: Tool, _ app: AppModel) async {
         busy = true
-        let answer = await app.testTool(tool.id, address: address, typedToken: token)
+        let answer = await app.testTool(tool.id, address: address, email: email, typedToken: token)
         busy = false
         sentence = answer.sentence
         good = answer.ok
@@ -392,7 +404,7 @@ final class ToolForm {
 
     func connect(_ tool: Tool, _ app: AppModel) async {
         busy = true
-        let problem = await app.connectTool(tool.id, address: address, typedToken: token)
+        let problem = await app.connectTool(tool.id, address: address, email: email, typedToken: token)
         busy = false
         sentence = problem ?? "Connected."
         good = problem == nil
@@ -416,8 +428,8 @@ private struct ToolRow: Identifiable {
 
 struct ToolsList: View {
     @Environment(AppModel.self) private var model
-    // In a snapshot render the GitLab row starts open, so the picture shows the form.
-    @State private var form = ToolForm(open: Snapshotter.folder == nil ? nil : "gitlab")
+    // In a snapshot render one row (GitLab, unless the render says otherwise) starts open, so the picture shows the form.
+    @State private var form = ToolForm(open: Snapshotter.folder == nil ? nil : Snapshotter.openTool)
 
     @State private var piOpen = false
 
@@ -434,7 +446,6 @@ struct ToolsList: View {
             )
         }
         rows += [
-            ToolRow(id: "jira", name: "Jira", hint: "Issues you own, review or QA. Its extension is not built yet.", tag: "Not yet"),
             ToolRow(
                 id: "pi", name: "pi sessions",
                 hint: pi?.on == true ? "\(Rich.count(count)) session\(count == 1 ? "" : "s") in the last week. Read from pi's session files." : (pi?.detail ?? "Not found on this Mac."),
@@ -497,6 +508,10 @@ private struct ToolBody: View {
         VStack(alignment: .leading, spacing: 12) {
             if !tool.defaultAddress.isEmpty {
                 FormField(label: "Address", placeholder: tool.defaultAddress, hint: "Leave it empty for \(tool.defaultAddress). A company's own GitLab goes here.", text: $form.address)
+            }
+            if tool.asksEmail {
+                FormField(label: "Address", placeholder: "https://yourteam.atlassian.net", hint: "Your Jira Cloud site, or your company's own Jira.", text: $form.address)
+                FormField(label: "Email (Jira Cloud only)", placeholder: "you@company.com", hint: "Cloud: the email you sign in with. A company's own Jira (Data Center): leave it empty.", text: $form.email)
             }
             if hasSavedToken && !form.replacing {
                 VStack(alignment: .leading, spacing: 4) {
@@ -636,7 +651,7 @@ struct OnboardingView: View {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Connect the tools Vision watches.").font(.vHeading)
-                    Text("GitLab and Slack connect with a token each; Vision only reads them. Every one is optional and can be added later in Settings.")
+                    Text("GitLab, Slack and Jira connect with a token each; Vision only reads them. Every one is optional and can be added later in Settings.")
                         .font(.vMeta).foregroundStyle(P.textSecondary)
                 }
                 .rise()

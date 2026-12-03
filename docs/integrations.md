@@ -1,11 +1,12 @@
-# Connecting GitLab, Slack and pi
+# Connecting GitLab, Slack, Jira and pi
 
-Both connect with a token you create, in **Settings → Tools**. Following is read-only. The only things Vision ever
-writes are the review actions on a GitLab merge request, and each of those is one button you press: nothing is sent,
-resolved or approved on its own. Tokens are kept in the macOS Keychain and handed to the core in memory.
+GitLab, Slack and Jira connect with a token you create, in **Settings → Tools**. Following is read-only. The only
+things Vision ever writes are the review actions on a GitLab merge request, and each of those is one button you press:
+nothing is sent, resolved or approved on its own. Tokens are kept in the macOS Keychain and handed to the core in memory.
 
-Neither needs a webhook or a public address. Vision asks each service what is new every 30 seconds, so it works from
-behind a firewall. GitLab can also be given a webhook for [instant updates](#instant-updates-optional), as an option.
+None needs a webhook or a public address. Vision asks GitLab and Slack what is new every 30 seconds and Jira every
+60, so it works from behind a firewall. GitLab can also be given a webhook for
+[instant updates](#instant-updates-optional), as an option.
 
 ## What a task is waiting on you for
 
@@ -13,7 +14,8 @@ A task under "Waiting on you" lists why, above its flow. GitLab asks you to repl
 spoke in last (**Open thread** takes you to it) and to look at a failed pipeline; the first goes away when you reply or
 the thread resolves, the second when the pipeline passes or the merge request is merged or closed. Slack asks you to
 answer a followed thread whose newest message is someone else's, until you post there, and to read each related channel
-message. **Done** and **Not needed** take a line off the list and send nothing. When the last one goes, the task returns
+message. Jira asks you to answer a comment that mentions you, and to look at an issue of yours that someone
+reopened. **Done** and **Not needed** take a line off the list and send nothing. When the last one goes, the task returns
 to "Can wait", unless you moved it to waiting yourself.
 
 ## GitLab
@@ -117,6 +119,54 @@ The token acts as you, so Vision sees the channels you are in. All five scopes a
 
 **Follow a channel.** Open a task → **Follow in Slack** → write `#channel-name`.
 
+## Jira
+
+**What you get.** For every issue a task binds: status changes, new comments, assignee, priority and due date changes,
+each with the project's name. What you did yourself is left out. The binding's label is the issue's status. These land
+in the flow without moving the task; only an ask does that:
+
+- A comment that mentions you asks "Answer Elif on PAY-1312". It settles when you comment on the issue afterwards.
+- An issue assigned to you that someone else moves out of a **done** status asks "Look at PAY-1312: Elif reopened
+  it". It settles when you comment or change its status, when it is done again, or when it stops being yours.
+
+**Open issue** on an ask takes you to Jira. **Done** takes the line off and sends nothing.
+
+**Connect: Jira Cloud** (`https://yourteam.atlassian.net`).
+
+1. Open <https://id.atlassian.com/manage-profile/security/api-tokens> → **Create API token**. Choose the plain one,
+   **not** "Create API token with scopes": a scoped token only works through another address, which Vision does not use
+   yet. Atlassian ends every token within a year. Copy it.
+2. In Vision: **Settings → Tools → Jira**. Enter the site's address, the email you sign in with, and the token. Press
+   **Test**, then **Connect**.
+
+**Connect: Jira Data Center or Server** (your company's own, 8.14 or newer).
+
+1. In Jira: your avatar → **Profile** → **Personal access tokens** → **Create token**. Copy it.
+2. In Vision: **Settings → Tools → Jira**. Enter the address as you open it (with its path, such as `/jira`, if it has
+   one), leave **Email** empty, paste the token, press **Test**, then **Connect**.
+
+The email is what tells the two apart: with one, Vision signs in to Jira Cloud (Basic); without one, to Data Center
+(Bearer).
+
+**Permissions.** Neither kind of token can be limited to reading: it can do what your account can. Vision only sends
+GET requests. The account needs **Browse projects** on the projects you bind, and to be allowed to see any comment or
+issue security level it should read.
+
+**Follow an issue.** Open a task → **Bind an issue or merge request** → paste the issue's link or write its key
+(`PAY-1312`). Vision checks that it can read it. The first look replays nothing; a mention you had not answered yet is
+still asked about.
+
+**Where it is kept.** The token is in the Keychain (`tool_key:jira`), the address and email in
+`~/.vision/config.json` under `tools.jira`. `extension-data/jira/state.json` holds only what was last seen.
+
+**What is not built.**
+
+- Writing: no comments, no transitions, no assigning.
+- Scoped Cloud API tokens, OAuth, and signing in with a password.
+- Changes to other fields (summary, description, sprint, links), edited or deleted comments, attachments.
+- Finding your issues on its own: an issue is followed once a task binds it.
+- Each look reads the newest 100 comments of an issue.
+
 ## pi sessions
 
 Vision reads your pi sessions from their files with no setup. To talk with a running one, install Vision's extension:
@@ -155,6 +205,11 @@ A free GitLab account and a free Slack workspace are enough.
    account): the reply lands in the task. To try the channel rule, follow `#demo` from the task and post a message
    that names the merge request (`!1`) or the task's id.
 
+3. **Jira.** Create a free Jira Cloud site with one project and an issue, and connect as above. Bind the issue's link
+   to the same task. Then, from a second account, change its status, assign it to yourself and add a comment that
+   mentions you: within a minute the three appear in the task's flow and the mention is asked. Answer it from your own
+   account and the ask goes.
+
 **Watching** shows each connection, how much it follows, and any problem it ran into.
 
 ## Limits today
@@ -162,8 +217,9 @@ A free GitLab account and a free Slack workspace are enough.
 - Slack is read-only: there is no replying to a thread from Vision.
 - Drafts come from Vision's own assistant. Handing a thread to the coding session that did the work is not built.
 - There is no "request changes", and no starting a new thread on a line: only replies to threads that exist.
-- Polling, every 30 seconds. Only GitLab, with its webhook set up, brings anything sooner.
+- Polling, every 30 seconds (Jira: every 60). Only GitLab, with its webhook set up, brings anything sooner.
 - Slack's channel rule is a word match, not a judgment: it does not yet ask the model whether a message is related.
 - A merge request is followed once a task binds it. Vision does not yet find the merge requests assigned to you on
   its own.
-- Jira has no extension yet.
+- Jira is read-only: commenting on an issue or moving it from Vision is not built.
+- The Jira extension has been checked against a stand-in, not yet against a real Jira.

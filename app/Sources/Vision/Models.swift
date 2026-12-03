@@ -50,6 +50,8 @@ struct EventDetail: Codable, Hashable, Sendable {
     /// "session/store.go:83", or "General".
     var place: String?
     var answers: Quote?
+    /// Where it can be read on the web. Jira puts the issue's page, or a comment on it, here.
+    var url: String?
 
     init(from decoder: any Decoder) throws {
         let values = try? decoder.container(keyedBy: CodingKeys.self)
@@ -58,6 +60,7 @@ struct EventDetail: Codable, Hashable, Sendable {
         discussion = try? values?.decodeIfPresent(String.self, forKey: .discussion)
         place = try? values?.decodeIfPresent(String.self, forKey: .place)
         answers = try? values?.decodeIfPresent(Quote.self, forKey: .answers)
+        url = try? values?.decodeIfPresent(String.self, forKey: .url)
     }
 }
 

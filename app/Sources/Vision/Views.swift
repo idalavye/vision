@@ -707,8 +707,8 @@ private struct FlowStep: View {
         return (discussion, place, detail)
     }
 
-    /// The full path of the repository a GitLab event is from.
-    private var project: String? { event.source == "gitlab" ? event.detail?.project : nil }
+    /// The full path of the repository a GitLab event is from, or the name of a Jira issue's project.
+    private var project: String? { event.source == "gitlab" || event.source == "jira" ? event.detail?.project : nil }
 
     var body: some View {
         HStack(alignment: .top, spacing: 16) {
@@ -759,8 +759,8 @@ private struct FlowStep: View {
             Text(Rich.text(event.text, size: 15)).font(.system(size: 15)).lineSpacing(5)
             if let thread { Text(thread.place).font(.vMono).foregroundStyle(P.textSecondary).lineLimit(1).truncationMode(.head) }
             if let project {
-                // The project's own name in the line; the group path on hover.
-                let name = project.split(separator: "/").last.map(String.init) ?? project
+                // The project's own name in the line; a GitLab group path on hover. A Jira project's name is shown whole.
+                let name = event.source == "gitlab" ? (project.split(separator: "/").last.map(String.init) ?? project) : project
                 let rest = event.note.map { AttributedString(" · ") + Rich.text($0, size: 12) } ?? AttributedString()
                 Text("\(Text(name).fontWeight(.semibold))\(Text(rest))").font(.vMeta).foregroundStyle(P.textSecondary).help(project)
             } else if let note = event.note {
@@ -802,7 +802,9 @@ private struct BindPicker: View {
             // A message's link follows its thread; a name follows the channel.
             typed(.slack, text.contains("/archives/") ? "thread, always" : "channel, when related")
         case .work:
-            let mergeRequest = text.contains("merge_requests") || text.contains("!")
+            // An issue's link has /browse/ or selectedIssue, whatever else is in it.
+            let issueLink = text.contains("/browse/") || text.contains("selectedIssue=")
+            let mergeRequest = !issueLink && (text.contains("merge_requests") || text.contains("!"))
             typed(mergeRequest ? .gitlab : .jira, "")
         }
     }
@@ -819,7 +821,7 @@ private struct BindPicker: View {
             case .slack:
                 PlainField(prompt: "Paste a message's link for its thread, or #channel", text: $text, onSubmit: submit).frame(width: 340)
             case .work:
-                PlainField(prompt: "PAY-1312, or paste a merge request's link", text: $text, onSubmit: submit).frame(width: 320)
+                PlainField(prompt: "PAY-1312, or an issue or merge request link", text: $text, onSubmit: submit).frame(width: 320)
             }
             Button(picking == .slack ? "Follow" : "Bind", action: submit).buttonStyle(ActionButtonStyle(primary: true))
             Button("Cancel", action: done).buttonStyle(QuietButtonStyle())

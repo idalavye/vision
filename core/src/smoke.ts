@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { Store } from "./kernel/store.js";
+import { smokeJira } from "./smoke.jira.js";
 import { smokePi } from "./smoke.pi.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -186,7 +187,7 @@ writeFileSync(
 );
 writeFileSync(join(dataDir, "extensions", "broken.js"), "export default function () { throw new Error('It broke on purpose.'); }\n");
 const child = spawn(process.execPath, [join(here, "main.js")], {
-	env: { ...process.env, VISION_PI_AGENT_DIR: piAgentDir, VISION_PI_SESSIONS_DIR: piSessionsDir, VISION_PI_LINK: "", VISION_DATA_DIR: dataDir, VISION_HOOKS_PORT: "0", VISION_ANTHROPIC_URL: origin, VISION_SLACK_URL: `${origin}/slack`, VISION_GITLAB_POLL_MS: "3600000", VISION_SLACK_POLL_MS: "3600000" },
+	env: { ...process.env, VISION_PI_AGENT_DIR: piAgentDir, VISION_PI_SESSIONS_DIR: piSessionsDir, VISION_PI_LINK: "", VISION_DATA_DIR: dataDir, VISION_HOOKS_PORT: "0", VISION_ANTHROPIC_URL: origin, VISION_SLACK_URL: `${origin}/slack`, VISION_GITLAB_POLL_MS: "3600000", VISION_SLACK_POLL_MS: "3600000", VISION_JIRA_POLL_MS: "3600000" },
 	stdio: ["pipe", "pipe", "inherit"],
 });
 
@@ -657,6 +658,7 @@ try {
 	await checkAsks(mr.ref, thread.ref, channel.ref);
 	checkOldDatabase();
 	await smokePi({ call, check, dataDir, agentDir: piAgentDir });
+	await smokeJira({ call, check, dataDir });
 
 	const address = `${origin}/v1`;
 	try {
