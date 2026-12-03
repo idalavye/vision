@@ -8,6 +8,8 @@ short `- ` line per change. `scripts/bump-version.mjs` turns Unreleased into the
 
 ## Unreleased
 
+## 0.2.1 - 2026-12-03
+
 - Open Vision at login, from Settings. Opened that way, it stays out of your way: no window comes forward.
 
 ## 0.2.0 - 2026-12-03
