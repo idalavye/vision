@@ -103,6 +103,8 @@ export interface VisionEvents {
 	"task.event": { task: Task; event: FlowEvent; woke: boolean };
 	/** A task was created, bound, unbound or changed state. `id` is null when many changed at once. */
 	"task.changed": { id: string | null };
+	/** The engineer deleted a task. It is already gone, so this carries what it bound. */
+	"task.deleted": { id: string; bindings: Binding[] };
 	/** The core is stopping; close what you opened. */
 	shutdown: undefined;
 }

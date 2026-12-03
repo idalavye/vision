@@ -35,6 +35,14 @@ gets the same API. This page describes the kernel; [extensions.md](extensions.md
 **Task.** The core item. Its id is `T-<n>`, issued once and never reused. A task has a title, a state (`waiting`,
 `later` or `done`), and a `last` line: the newest event, as `Kind: text`.
 
+**Deleting.** Only the engineer deletes a task (`tasks.delete`, from the app's "…" menu or a task row's menu, after a
+confirmation). Everything the store keeps for it goes in one transaction: its bindings, events, asks, suggestions
+(dismissed ones too), what had been seen and who moved it to waiting. Every such table references `tasks` (`wakes`
+through `events`) with `ON DELETE CASCADE`; a new one has to as well. The id is not issued again. Nothing is written to
+any service or session, and from then on nothing routes to the task. What extensions keep by ref, not by task (such as
+GitLab's read marks and unsent drafts), stays, as after an unbind. So does what the assistant's own conversation store
+already holds.
+
 **Binding.** A thing a task follows: `{ kind, ref, label }`. `kind` says what sort of thing it is (`jira`, `gitlab`,
 `slack`, `session`, or whatever an extension brings, such as `github`); `ref` names it (`PAY-1312`, `!482`,
 `#payments`, `review PAY-1312`); `label` is a short state shown beside it. A kind is lower-case letters, digits and
@@ -133,6 +141,7 @@ concurrently and each reply carries its request's `id`.
 | `tasks.get` | `id` | The task with its `flow` |
 | `tasks.create` | `title`, `state?` | The new task |
 | `tasks.setState` | `id`, `state` | The task |
+| `tasks.delete` | `id` | `{ id }`. Removes the task and everything kept for it. Extensions cannot call this. |
 | `tasks.bind` | `id`, `kind`, `ref`, `label?` | The task |
 | `tasks.unbind` | `id`, `kind`, `ref` | The task |
 | `tasks.addEvent` | `id`, `kind`, `source`, `who`, `text`, `note?`, `wake?` | The task |
@@ -182,7 +191,7 @@ concurrently and each reply carries its request's `id`.
 
 | Method | Params | When |
 |---|---|---|
-| `tasks.changed` | `{ id }` (`null` when many changed) | A task was created, bound, unbound, changed state, got an event, had an ask or a suggestion on it change, or had unread events marked seen. |
+| `tasks.changed` | `{ id }` (`null` when many changed) | A task was created, deleted, bound, unbound, changed state, got an event, had an ask or a suggestion on it change, or had unread events marked seen. |
 | `sessions.changed` | the session list | The set of sessions, or any session's state, changed. Checked every 5 seconds. |
 | `pi.changed` | `{}` | A pi session connected, left, was renamed or sent a message. |
 
@@ -220,6 +229,7 @@ session's issue (kind `jira`).
 |---|---|---|
 | `task.event` | `{ task, event, woke }` | An event was written into a task's flow, by the app or any extension. `woke` is false when an ask, not the event, moves the task. |
 | `task.changed` | `{ id }` | A task was created, bound, unbound or changed state. |
+| `task.deleted` | `{ id, bindings }` | A task was deleted. It is already gone, so the event carries what it bound. |
 | `shutdown` | | The core is stopping. |
 
 Listeners run in the order they were registered. One that throws is logged and skipped. `shutdown` listeners are

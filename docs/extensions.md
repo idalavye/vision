@@ -175,9 +175,15 @@ for (const taskId of vision.tasks.boundTo("github", "owner/name")) {
 |---|---|
 | `task.event` | `{ task, event, woke }`: an event was written into a task's flow, by anyone |
 | `task.changed` | `{ id }`: a task was created, bound, unbound or changed state |
+| `task.deleted` | `{ id, bindings }`: the engineer deleted a task, and this is what it bound |
 | `shutdown` | The core is stopping. Close what you opened. This one is awaited. |
 
 A handler that throws is logged and skipped.
+
+An extension cannot delete a task; that is the engineer's. A deleted one sends `task.deleted` and no `task.changed`,
+and its id is never used again. Any id you held on to, across an `await` or in a file, may be gone: `get` and every
+other call on it return `undefined` and do nothing, and `deliver` and `boundTo` no longer reach it. State you keep by
+ref needs no clean-up if you work from `vision.tasks.list()`; drop on `task.deleted` what you keep by task id.
 
 ### `vision.registerSource(source)`
 

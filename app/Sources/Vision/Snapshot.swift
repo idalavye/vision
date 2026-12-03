@@ -196,6 +196,7 @@ enum Snapshotter {
         }
         // Last, because it writes into tasks the pictures above show as they were seeded.
         await unread(to: folder, model: model)
+        await delete(to: folder, model: model)
         try? FileManager.default.removeItem(at: scratch)
         NSApp.terminate(nil)
     }
@@ -249,6 +250,51 @@ enum Snapshotter {
         }
     }
 
+    /// The question asked before a task goes, then the app once the open task is gone. The "…" button shows in the task
+    /// pictures; the menu it opens, and a row's context menu, are macOS's own and cannot be drawn offscreen.
+    private static func delete(to folder: URL, model: AppModel) async {
+        guard let doomed = model.tasks.first(where: { $0.id == "T-6" }) else { return }
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let suffix = appearance == .aqua ? "light" : "dark"
+            // The alert itself, laid out in its own window and never shown. macOS's backing behind it is not part of the
+            // drawing, so the window's colour stands in for it.
+            let alert = DeleteConfirmation.alert(for: doomed)
+            alert.window.appearance = NSAppearance(named: appearance)
+            alert.layout()
+            let keys = alert.buttons.map(\.keyEquivalent)
+            if appearance == .aqua { print("delete: \(keys == ["", "\u{1b}"] ? "ok" : "FAIL") Return presses nothing in the confirmation, Escape presses Cancel") }
+            try? await Task.sleep(for: .milliseconds(300))
+            if let view = alert.window.contentView {
+                write(view, to: folder.appendingPathComponent("delete-confirm-\(suffix).png"), over: .windowBackgroundColor, appearance: alert.window.appearance)
+            }
+        }
+
+        await model.open(doomed.id)
+        await model.deleteTask(doomed.id)
+        // What arrives for it a moment later is refused, and a late click on it goes nowhere.
+        let _: VTask? = try? await model.core?.call("tasks.addEvent", [
+            "id": .string(doomed.id), "kind": "Update", "source": "gitlab", "who": "Elif", "text": "Too late.",
+        ])
+        await model.refresh()
+        await model.open(doomed.id)
+        let gone = model.route == .home && model.current == nil && model.problem == nil
+            && !model.tasks.contains { $0.id == doomed.id } && !model.stream.contains { $0.taskId == doomed.id }
+        print("delete: \(gone ? "ok" : "FAIL") \(doomed.id) left the screen it was on, the tasks and the stream")
+
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let suffix = appearance == .aqua ? "light" : "dark"
+            let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 1100), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            window.appearance = NSAppearance(named: appearance)
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            let host = NSHostingView(rootView: RootView().environment(model))
+            window.contentView = host
+            window.setContentSize(CGSize(width: 1200, height: 1100))
+            try? await Task.sleep(for: .milliseconds(700))
+            write(host.superview ?? host, to: folder.appendingPathComponent("delete-done-\(suffix).png"))
+        }
+    }
+
     /// `Vision --icon <folder>` draws the app icon at every size macOS asks for, as an .iconset folder for `iconutil`.
     static var iconFolder: URL? {
         let arguments = CommandLine.arguments
@@ -271,10 +317,22 @@ enum Snapshotter {
         }
     }
 
-    private static func write(_ view: NSView, to file: URL) {
+    private static func write(_ view: NSView, to file: URL, over backing: NSColor? = nil, appearance: NSAppearance? = nil) {
         view.layoutSubtreeIfNeeded()
-        guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        guard var bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: bitmap)
+        if let backing, let flat = view.bitmapImageRepForCachingDisplay(in: view.bounds), let context = NSGraphicsContext(bitmapImageRep: flat) {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = context
+            let whole = CGRect(origin: .zero, size: flat.size)
+            (appearance ?? view.effectiveAppearance).performAsCurrentDrawingAppearance {
+                backing.setFill()
+                whole.fill()
+            }
+            bitmap.draw(in: whole, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil)
+            NSGraphicsContext.restoreGraphicsState()
+            bitmap = flat
+        }
         try? bitmap.representation(using: .png, properties: [:])?.write(to: file)
     }
 }
