@@ -204,11 +204,44 @@ enum Snapshotter {
                 write(notch, to: folder.appendingPathComponent("notch-\(open ? "open" : "idle")-\(suffix).png"))
             }
         }
+        await homeMark(to: folder, model: model)
         // Last, because it writes into tasks the pictures above show as they were seeded.
         await unread(to: folder, model: model)
         await delete(to: folder, model: model)
         try? FileManager.default.removeItem(at: scratch)
         NSApp.terminate(nil)
+    }
+
+    /// The title bar's way home: at rest and under the pointer away from Home, in a narrow window, and on Home itself.
+    private static func homeMark(to folder: URL, model: AppModel) async {
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let suffix = appearance == .aqua ? "light" : "dark"
+            for (name, route, hovered, width) in [
+                ("rest", AppModel.Route.tasks, false, 1200.0), ("hover", .tasks, true, 1200), ("narrow", .tasks, true, 760), ("home", .home, false, 1200),
+            ] {
+                model.route = route
+                let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: width, height: 760), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+                window.appearance = NSAppearance(named: appearance)
+                window.titlebarAppearsTransparent = true
+                window.titleVisibility = .hidden
+                let host = NSHostingView(rootView: RootView().environment(model).environment(\.homeMarkHovered, hovered))
+                window.contentView = host
+                window.setContentSize(CGSize(width: width, height: 760))
+                try? await Task.sleep(for: .milliseconds(600))
+                write(host.superview ?? host, to: folder.appendingPathComponent("home-mark-\(name)-\(suffix).png"))
+            }
+        }
+
+        // The shortcut, sent to a window as the keyboard would send it, from a chat.
+        model.route = .chat
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 760), styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+        window.contentView = NSHostingView(rootView: RootView().environment(model))
+        try? await Task.sleep(for: .milliseconds(600))
+        if let press = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .shift], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "H", charactersIgnoringModifiers: "h", isARepeat: false, keyCode: 4) {
+            let handled = window.performKeyEquivalent(with: press)
+            print("home: \(handled && model.route == .home ? "ok" : "FAIL") ⇧⌘H goes home from a chat")
+        }
+        model.route = .home
     }
 
     /// News on a few tasks (open, quiet and done ones), and the notification settings, which sit below the fold.

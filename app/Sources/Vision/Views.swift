@@ -32,7 +32,9 @@ struct RootView: View {
                 // Your tasks stay beside Home, a chat and a task's flow, so switching is one click.
                 if model.onboarded && model.showsRail { TaskRail() }
             }
+            .modifier(HomeArrival())
         }
+        .modifier(HomeFlightLayer())
         .background(P.bg)
         .background(TitleBarChrome())
         .foregroundStyle(P.text)
@@ -81,11 +83,7 @@ private struct TitleBar: View {
                 .padding(.horizontal, 330)
             if model.onboarded {
                 HStack(spacing: 2) {
-                    Button("Home") {
-                        // Back from a chat the page returns the way it left.
-                        withAnimation(model.route == .chat ? .spring(duration: 0.5, bounce: 0.1) : nil) { model.route = .home }
-                    }
-                    .buttonStyle(NavButtonStyle(current: model.route == .home))
+                    HomeButton()
                     Spacer()
                     Button("Tasks \(model.openCount)") { model.route = .tasks }.buttonStyle(NavButtonStyle(current: model.route == .tasks))
                     Button("Sessions \(model.sessions.count)") { model.route = .sessions }.buttonStyle(NavButtonStyle(current: model.route == .sessions))
@@ -323,7 +321,7 @@ struct HomeView: View {
                 VStack(spacing: 0) {
                     // A third of the way down when there is room, closer to the top when there is not.
                     Spacer(minLength: 28).frame(maxHeight: 130)
-                    Orb()
+                    Orb().modifier(HomeSeat())
                     Text(model.headline)
                         .font(.vDisplay)
                         .multilineTextAlignment(.center)
