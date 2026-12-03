@@ -560,6 +560,8 @@ private struct PlainField: View {
 struct TaskView: View {
     @Environment(AppModel.self) private var model
     @State private var picker: Picking?
+    /// The session binding whose prompt box is open.
+    @State private var prompting: String? = Snapshotter.folder == nil ? nil : "review PAY-1312"
 
     enum Picking: Hashable { case session, slack, work }
 
@@ -590,6 +592,8 @@ struct TaskView: View {
                             }
                             WrapLayout(spacing: 8) {
                                 ForEach(task.bindings, id: \.self) { binding in
+                                    // A connected session takes a prompt.
+                                    let reachable = binding.kind == .session && model.connectedSession(named: binding.ref) != nil
                                     let reviewable = binding.kind == .gitlab && model.canReview(binding.ref)
                                     Chip {
                                         Glyph(kind: binding.kind.rawValue, size: 14)
@@ -602,12 +606,16 @@ struct TaskView: View {
                                         if reviewable {
                                             Text("Threads").font(.system(size: 11, weight: .semibold)).foregroundStyle(P.primary)
                                         }
+                                        if reachable {
+                                            Text("Prompt").font(.system(size: 11, weight: .semibold)).foregroundStyle(P.primary)
+                                        }
                                     }
                                     .contentShape(Capsule())
                                     .onTapGesture {
                                         if reviewable { Task { await model.openReview(task: task.id, ref: binding.ref) } }
+                                        if reachable { prompting = prompting == binding.ref ? nil : binding.ref }
                                     }
-                                    .accessibilityAddTraits(reviewable ? .isButton : [])
+                                    .accessibilityAddTraits(reviewable || reachable ? .isButton : [])
                                 }
                                 Button("Bind a session") { picker = picker == .session ? nil : .session }.buttonStyle(QuietButtonStyle())
                                 Button("Follow in Slack") { picker = picker == .slack ? nil : .slack }.buttonStyle(QuietButtonStyle())
@@ -618,6 +626,9 @@ struct TaskView: View {
                                 BindPicker(task: task, picking: picker) { self.picker = nil }.padding(.top, 12)
                             }
                             AskList(task: task)
+                            if let ref = prompting, task.bindings.contains(where: { $0.kind == .session && $0.ref == ref }), let session = model.connectedSession(named: ref) {
+                                PromptBox(session: session, taskId: task.id) { prompting = nil }.id(session.id).padding(.top, 12)
+                            }
                             let flow = task.flow ?? []
                             VStack(alignment: .leading, spacing: 0) {
                                 ForEach(flow) { event in
@@ -875,6 +886,10 @@ struct SessionsView: View {
                     Text(headline).font(.vHeading)
                     Text("From your terminal. A session binds to its task by name: an issue id, review plus an issue id, or qa plus an issue id.")
                         .font(.vMeta).foregroundStyle(P.textSecondary)
+                    if model.piLink?.installed == false {
+                        Text("To send pi sessions a prompt from here, install Vision's extension in Settings → Tools → pi sessions.")
+                            .font(.vMeta).foregroundStyle(P.textSecondary)
+                    }
                 }
                 .padding(.horizontal, 12)
                 ForEach([("Task", "task"), ("Review", "review"), ("QA", "qa"), ("Not named for a task", "")], id: \.1) { label, role in
@@ -898,9 +913,13 @@ struct SessionsView: View {
 private struct SessionRow: View {
     @Environment(AppModel.self) private var model
     let session: AgentSession
+    @State private var prompting = false
 
     var body: some View {
         let needs = session.state == "waiting"
+        let connected = model.canSend(to: session)
+        let said = model.piLink?.messages.first { $0.sessionId == session.id }
+        VStack(alignment: .leading, spacing: 8) {
         HStack(spacing: 12) {
             Circle().fill(sessionTint(session.state)).frame(width: 8, height: 8)
             VStack(alignment: .leading, spacing: 2) {
@@ -912,14 +931,26 @@ private struct SessionRow: View {
                     Text("\(session.stateLabel) · \(Rel.ago(session.lastActivityAt))")
                         .font(.system(size: 12, weight: needs ? .semibold : .regular))
                         .foregroundStyle(needs ? P.text : P.textSecondary)
+                    if session.tool == "pi" { PiReach(connected: connected) }
                 }
                 Text(session.cwd).font(.vBody).foregroundStyle(P.textSecondary).lineLimit(1).truncationMode(.head)
+                if let said {
+                    Text("Said \(Rel.ago(said.at)): \(said.text)").font(.vBody).lineLimit(2).textSelection(.enabled)
+                }
             }
             Spacer()
+            if connected {
+                Button("Prompt") { prompting.toggle() }.buttonStyle(QuietButtonStyle())
+            }
             if let id = session.taskId {
                 Button("Open \(id)") { Task { await model.open(id) } }.buttonStyle(QuietButtonStyle())
             }
         }
+        if prompting && connected {
+            PromptBox(session: session) { prompting = false }.padding(.leading, 20)
+        }
+        }
+        .onAppear { prompting = Snapshotter.folder != nil && session.name == "PAY-1287" }
         .padding(.leading, 12)
         .padding(.trailing, 8)
         .padding(.vertical, 10)
