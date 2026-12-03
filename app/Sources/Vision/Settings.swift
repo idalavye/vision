@@ -9,7 +9,7 @@ enum Settings {
     static var ephemeral = false
     private static var secrets: [String: String] = [:]
     private static var cache: [String: Any]?
-    private static let service = "local.vision.app"
+    nonisolated private static let service = "local.vision.app"
 
     /// Vision's folder: `~/.vision`, or wherever `VISION_DATA_DIR` points. The core uses the same rule.
     static var folder: URL {
@@ -99,9 +99,20 @@ enum Settings {
 
     static func secret(_ account: String) -> String? {
         if ephemeral { return secrets[account] }
-        var request = query(account)
-        request[kSecReturnData as String] = true
-        request[kSecMatchLimit as String] = kSecMatchLimitOne
+        return keychainRead(account)
+    }
+
+    /// The same read off the main thread: macOS may stop on a Keychain prompt, and the window must keep drawing meanwhile.
+    static func secretInBackground(_ account: String) async -> String? {
+        if ephemeral { return secrets[account] }
+        return await Task.detached(priority: .userInitiated) { keychainRead(account) }.value
+    }
+
+    nonisolated private static func keychainRead(_ account: String) -> String? {
+        let request: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account,
+            kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
         var item: CFTypeRef?
         guard SecItemCopyMatching(request as CFDictionary, &item) == errSecSuccess, let data = item as? Data else { return nil }
         return String(data: data, encoding: .utf8)

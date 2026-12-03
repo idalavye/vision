@@ -24,5 +24,16 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-codesign --force --sign - "$APP" >&2
+# An ad hoc signature changes with every build, so the Keychain asks again for each saved key. A real identity keeps
+# the signature's requirement the same across builds, and "Always Allow" then holds: VISION_DEV_IDENTITY, or the
+# Apple Development identity in your keychain, or else a Developer ID one. With none, the build is signed ad hoc.
+IDENTITIES="$(security find-identity -v -p codesigning 2>/dev/null | sed -n -E 's/.*"((Apple Development|Developer ID Application)[^"]*)".*/\1/p')"
+# Apple Development first: it is the one meant for builds that stay on this Mac.
+IDENTITY="${VISION_DEV_IDENTITY:-$(printf '%s\n' "$IDENTITIES" | sort | head -1)}"
+if [ -n "$IDENTITY" ] && codesign --force --sign "$IDENTITY" "$APP" >&2; then
+	echo "signed as: $IDENTITY" >&2
+else
+	echo "signed ad hoc: the Keychain will ask again after each build" >&2
+	codesign --force --sign - "$APP" >&2
+fi
 echo "$PWD/$APP"

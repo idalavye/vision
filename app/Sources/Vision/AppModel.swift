@@ -149,6 +149,8 @@ final class AppModel {
                 Task { @MainActor in await self?.refresh() }
             }
             await startNotifications()
+            // Show the tasks first: reading a key can wait on a Keychain prompt, and the window must not look empty meanwhile.
+            await refresh()
             await applySavedConnection()
             await applySavedWebhook()
             await applySavedTools()
@@ -195,7 +197,7 @@ final class AppModel {
     private func applySavedConnection() async {
         guard let core, let id = activeProvider, let provider = AIProvider.named(id), !provider.model.isEmpty else { return }
         var params: [String: JSON] = ["providerId": .string(id), "address": .string(provider.address), "model": .string(provider.model)]
-        if keyed.contains(id), let key = provider.key { params["apiKey"] = .string(key) }
+        if keyed.contains(id), let key = await Settings.secretInBackground("ai_key:\(id)") { params["apiKey"] = .string(key) }
         struct Used: Decodable, Sendable { let model: String? }
         do {
             let _: Used = try await core.call("connection.use", params)
@@ -362,7 +364,7 @@ final class AppModel {
     private func applySavedTools() async {
         guard let core else { return }
         for tool in Tool.all where Settings.flag("tools.\(tool.id).connected") {
-            guard let token = Settings.secret("tool_key:\(tool.id)") else { continue }
+            guard let token = await Settings.secretInBackground("tool_key:\(tool.id)") else { continue }
             do {
                 let status: ToolStatus = try await core.call("\(tool.id).connect", toolParams(tool.id, address: tool.address, email: tool.email, typedToken: token))
                 if status.connected { toolsConnected.insert(tool.id) }
