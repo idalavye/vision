@@ -51,6 +51,46 @@ const slackDemo = {
 	thread: [{ ts: "1700000000.000100", user: "U0SELIN", text: "Staging webhooks are timing out again." }],
 	channel: [] as { ts: string; user: string; text: string }[],
 };
+/** The merge requests that suggestions are made from: listed and searched across projects, as GitLab does. */
+interface DemoRequest {
+	iid: number;
+	title: string;
+	description?: string;
+	source_branch?: string;
+	state?: string;
+	/** Still open, but no longer on any page of the lists. */
+	unlisted?: boolean;
+}
+const suggestDemo = { requests: [] as DemoRequest[], listed: 0, broken: "" };
+const demoRequest = (mr: DemoRequest) => ({
+	iid: mr.iid,
+	title: mr.title,
+	description: mr.description ?? "",
+	source_branch: mr.source_branch ?? `branch-${mr.iid}`,
+	state: mr.state ?? "opened",
+	created_at: new Date(Date.UTC(2026, 11, 1, mr.iid)).toISOString(),
+	references: { full: `demo/shop!${mr.iid}` },
+});
+
+/** `GET /merge_requests` and the merge requests it lists. `search` is a substring match, as GitLab's basic search is. */
+function suggestRoute(path: string, query: URLSearchParams, reply: (status: number, body: unknown) => unknown): boolean {
+	if (path === "/merge_requests") {
+		suggestDemo.listed += 1;
+		const search = query.get("search")?.toLowerCase();
+		if (search && search === suggestDemo.broken.toLowerCase()) return reply(500, { message: "500" }), true;
+		const found = suggestDemo.requests
+			.filter((mr) => !mr.unlisted && query.get("scope") === "all")
+			.map(demoRequest)
+			.filter((mr) => mr.state === query.get("state") && (!search || `${mr.title}\n${mr.description}`.toLowerCase().includes(search)));
+		return reply(200, found), true;
+	}
+	const one = /^\/projects\/demo%2Fshop\/merge_requests\/(\d+)(\/discussions)?$/i.exec(path);
+	if (!one) return false;
+	const mr = suggestDemo.requests.find((request) => request.iid === Number(one[1]));
+	if (!mr) return reply(404, { message: "404 Not Found" }), true;
+	return reply(200, one[2] ? [] : demoRequest(mr)), true;
+}
+
 let sawAnthropicKey = "";
 let sawAnthropicBody: Record<string, unknown> = {};
 const fake = createServer((request, response) => {
@@ -65,6 +105,7 @@ const fake = createServer((request, response) => {
 		if (request.method !== "GET" && token !== "glpat-write") return void reply(403, { error: "insufficient_scope" });
 		const path = (request.url ?? "").slice("/api/v4".length).split("?")[0];
 		if (path === "/user") return void reply(200, { id: 7, username: "you", name: "You Yourself" });
+		if (suggestRoute(path ?? "", url.searchParams, reply)) return;
 		if (path === "/projects/demo%2Fpayments/merge_requests/7") {
 			return void reply(200, { iid: 7, title: "Add retry to webhook dispatcher", state: gitlabDemo.state, head_pipeline: { status: gitlabDemo.pipeline } });
 		}
@@ -358,6 +399,129 @@ function checkOldDatabase(): void {
 	const after = store.getTask("T-1");
 	store.close();
 	check("an old database opens, and a task whose reason is unknown stays put", task?.asks.length === 0 && task.waitingBy === null && after?.state === "waiting", after);
+}
+
+interface Offered {
+	id: string;
+	state: string;
+	bindings: { kind: string; ref: string; label: string }[];
+	flow: { kind: string }[];
+	suggestions: { id: number; kind: string; ref: string; title: string | null; reason: string }[];
+}
+
+/** Suggestions: open merge requests for a task's Jira key, against the stand-in. */
+async function checkSuggestions(): Promise<void> {
+	const get = (id: string) => call<Offered>("tasks.get", { id });
+	const offered = async (id: string) => (await get(id)).suggestions.map((s) => Number(s.ref.split("!")[1])).join();
+	/** Waits, without asking for a poll, for what a binding or a connection sets off. */
+	const soon = async (id: string, expected: string) => {
+		for (let n = 0; n < 200 && (await offered(id)) !== expected; n += 1) await new Promise((resolve) => setTimeout(resolve, 25));
+		return offered(id);
+	};
+	const task = async (...bindings: [kind: string, ref: string][]) => {
+		const { id } = await call<Offered>("tasks.create", { title: "Suggestions" });
+		for (const [kind, ref] of bindings) await call("tasks.bind", { id, kind, ref });
+		return id;
+	};
+	const poll = () => call("gitlab.poll");
+	const pick = async (method: string, id: string, iid: number) => {
+		const suggestion = (await get(id)).suggestions.find((s) => s.ref === `demo/shop!${iid}`);
+		return call<Offered>(method, { id, suggestion: suggestion?.id });
+	};
+
+	await call("gitlab.disconnect");
+	await poll();
+	suggestDemo.requests = [
+		{ iid: 1, title: "PAY-4100 Cap the backoff" },
+		{ iid: 2, title: "Retry budget", description: "Part of pay-4100." },
+		{ iid: 3, title: "Jitter", source_branch: "feature/PAY-4100_jitter" },
+		{ iid: 4, title: "PAY-4100 first attempt", state: "merged" },
+		{ iid: 5, title: "PAY-41000 Another issue", source_branch: "PAY-41000-other" },
+	];
+	suggestDemo.listed = 0;
+	const first = await task(["jira", "PAY-4100"]);
+	await poll();
+	check("with GitLab not connected nothing is looked for and nothing fails", (await offered(first)) === "" && suggestDemo.listed === 0, suggestDemo.listed);
+
+	await call("gitlab.connect", { address: origin, token: "glpat-test" });
+	const connected = await soon(first, "3,2,1");
+	check("connecting offers the open merge requests that carry the key: title, description or branch, newest first", connected === "3,2,1", connected);
+	const shown = await get(first);
+	const summary = (await call<Offered[]>("tasks.list")).find((entry) => entry.id === first);
+	check(
+		"a suggestion says why, and is neither a binding nor an event",
+		shown.suggestions.every((s) => s.kind === "gitlab" && s.reason === "Mentions PAY-4100") && shown.suggestions[2]?.title === "PAY-4100 Cap the backoff" && shown.bindings.length === 1 && shown.flow.length === 1 && shown.state === "later" && summary?.suggestions.length === 3,
+		shown.suggestions,
+	);
+
+	const second = await task(["jira", "pay-4100"]);
+	const bound = await soon(second, "3,2,1");
+	check("binding an issue offers them at once, whatever its case", bound === "3,2,1", bound);
+
+	const accepted = await pick("tasks.acceptSuggestion", first, 1);
+	check("accepting binds it and takes the suggestion away", accepted.bindings.some((b) => b.kind === "gitlab" && b.ref === "demo/shop!1" && b.label.startsWith("open")) && (await offered(first)) === "3,2", accepted.bindings);
+	await pick("tasks.dismissSuggestion", first, 2);
+	await poll();
+	await poll();
+	check("dismissed stays dismissed across polls, accepted stays bound", (await offered(first)) === "3" && (await get(first)).bindings.length === 2, await offered(first));
+	const gone = await call("tasks.acceptSuggestion", { id: first, suggestion: 999999 }).then(
+		() => "resolved",
+		(error: Error) => error.message,
+	);
+	check("an unknown suggestion is an error", gone === `No suggestion 999999 on ${first}`, gone);
+
+	const third = await task(["gitlab", "Demo/Shop!2"], ["gitlab", `${origin}/demo/shop/-/merge_requests/3`], ["jira", "PAY-4100"]);
+	await poll();
+	check("a merge request already bound, by its ref or its link, is not suggested", (await offered(third)) === "1", await offered(third));
+
+	suggestDemo.requests.push({ iid: 6, title: "pay-4100: follow-up" });
+	await poll();
+	check("a merge request opened later is offered on the next poll", (await offered(first)) === "6,3", await offered(first));
+
+	(suggestDemo.requests[2] as DemoRequest).unlisted = true;
+	await poll();
+	check("one that drops out of the lists but is still open stays offered", (await offered(first)) === "6,3", await offered(first));
+	(suggestDemo.requests[2] as DemoRequest).state = "merged";
+	await poll();
+	check("a merged one is withdrawn", (await offered(first)) === "6", await offered(first));
+
+	suggestDemo.requests.push({ iid: 7, title: "PAY-4200 Refund retries" });
+	suggestDemo.broken = "PAY-4100";
+	const other = await task(["jira", "PAY-4200"]);
+	await poll();
+	const status = (await call<{ id: string; detail: string }[]>("sources.list")).find((source) => source.id === "gitlab");
+	check("a search that fails costs neither the others nor what is already offered", (await offered(other)) === "7" && (await offered(first)) === "6" && status?.detail.includes("Suggestions: GitLab answered 500.") === true, status?.detail);
+	suggestDemo.broken = "";
+
+	for (let iid = 11; iid <= 17; iid += 1) suggestDemo.requests.push({ iid, title: `PAY-4300 step ${iid}` });
+	const many = await task(["jira", "PAY-4300"]);
+	const capped = await soon(many, "17,16,15,14,13");
+	await pick("tasks.dismissSuggestion", many, 17);
+	await poll();
+	check("a task is offered five at most, the newest, and a dismissed one makes room", capped === "17,16,15,14,13" && (await offered(many)) === "16,15,14,13,12", await offered(many));
+
+	await call("tasks.unbind", { id: many, kind: "jira", ref: "PAY-4300" });
+	check("removing the issue removes what it led to", (await offered(many)) === "", await offered(many));
+	await call("tasks.setState", { id: other, state: "done" });
+	await poll();
+	check("a finished task is offered nothing", (await offered(other)) === "", await offered(other));
+
+	await call("tasks.unbind", { id: first, kind: "gitlab", ref: "demo/shop!1" });
+	await call("tasks.unbind", { id: third, kind: "gitlab", ref: "Demo/Shop!2" });
+	await call("tasks.unbind", { id: third, kind: "gitlab", ref: `${origin}/demo/shop/-/merge_requests/3` });
+	await call("gitlab.disconnect");
+
+	// A database from before suggestions existed.
+	const file = join(dataDir, "old-suggestions.sqlite");
+	const old = new DatabaseSync(file);
+	old.exec(`CREATE TABLE tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, state TEXT NOT NULL, last TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+		INSERT INTO tasks VALUES ('T-1', 'Old', 'later', '', '2026-01-01', '2026-01-01');`);
+	old.close();
+	const store = new Store(file);
+	store.suggestions.suggest("T-1", "test", { kind: "github", ref: "a/b", reason: "Because" });
+	const kept = store.getTask("T-1")?.suggestions;
+	store.close();
+	check("an old database opens and gains suggestions", kept?.length === 1 && kept[0]?.ref === "a/b", kept);
 }
 
 interface T {
@@ -657,6 +821,7 @@ try {
 
 	await checkAsks(mr.ref, thread.ref, channel.ref);
 	checkOldDatabase();
+	await checkSuggestions();
 	await smokePi({ call, check, dataDir, agentDir: piAgentDir });
 	await smokeJira({ call, check, dataDir });
 

@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { type Ask, Asks } from "./asks.js";
+import { type Suggestion, Suggestions } from "./suggestions.js";
 
 export type TaskState = "waiting" | "later" | "done";
 /** What kind of thing is bound: "jira", "gitlab", "slack", "session", or whatever an extension brings ("github"). */
@@ -44,6 +45,8 @@ export interface TaskSummary {
 	waitingBy: "you" | "asks" | null;
 	/** How many events from outside arrived after the last one the engineer has seen. */
 	unread: number;
+	/** What extensions propose it could bind, newest first. */
+	suggestions: Suggestion[];
 }
 
 export interface Task extends TaskSummary {
@@ -125,6 +128,7 @@ const OUTSIDE = "e.source NOT IN ('you', 'vision') AND e.who <> 'You' AND e.who 
 export class Store {
 	private readonly db: DatabaseSync;
 	readonly asks: Asks;
+	readonly suggestions: Suggestions;
 
 	constructor(file: string) {
 		if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true });
@@ -135,6 +139,7 @@ export class Store {
 		this.asks = new Asks(this.db);
 		// A task with no mark yet (from before marks were kept) starts read, so an update does not light everything up.
 		this.db.exec("INSERT OR IGNORE INTO seen (task_id, event_id) SELECT t.id, COALESCE((SELECT MAX(id) FROM events WHERE task_id = t.id), 0) FROM tasks t");
+		this.suggestions = new Suggestions(this.db);
 	}
 
 	/** There are no migrations: a database made before a nullable column existed gets it here. */
@@ -173,6 +178,7 @@ export class Store {
 			asks: this.asks.openOf(row.id),
 			waitingBy: row.state === "waiting" ? this.asks.waitingBy(row.id) : null,
 			unread: this.unreadCount(row.id),
+			suggestions: this.suggestions.openOf(row.id),
 		};
 	}
 
@@ -226,12 +232,14 @@ export class Store {
 				"INSERT INTO bindings (task_id, kind, ref, label) VALUES (?, ?, ?, ?) ON CONFLICT (task_id, kind, ref) DO UPDATE SET label = excluded.label",
 			)
 			.run(id, binding.kind, binding.ref, binding.label);
+		this.suggestions.bound(id, binding.kind, binding.ref);
 		return this.getTask(id);
 	}
 
 	unbind(id: string, kind: BindingKind, ref: string): Task | undefined {
 		this.db.prepare("DELETE FROM bindings WHERE task_id = ? AND kind = ? AND ref = ?").run(id, kind, ref);
 		this.asks.unbound(id, kind, ref);
+		this.suggestions.unbound(id, kind, ref);
 		return this.getTask(id);
 	}
 

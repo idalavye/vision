@@ -10,7 +10,7 @@ gets the same API. This page describes the kernel; [extensions.md](extensions.md
 └───────────────▲───────────────────────────────────────────┬───────────────┘
                 │ JSON-RPC 2.0, one JSON object per line, on stdio            │
 ┌───────────────┴───────────────────────────────────────────▼───────────────┐
-│  kernel        tasks · bindings · events · asks (SQLite)                   │
+│  kernel        tasks · bindings · events · asks · suggestions (SQLite)     │
 │                RPC server · webhook listener (127.0.0.1) · extension host  │
 ├────────────────────────────────────────────────────────────────────────────┤
 │  extensions    sessions · pi · assistant · webhooks · yours                │
@@ -23,6 +23,7 @@ gets the same API. This page describes the kernel; [extensions.md](extensions.md
 |---|---|---|
 | Store | `core/src/kernel/store.ts` | Tasks, what is bound to each, and the events that flowed into it, in SQLite. |
 | Asks | `core/src/kernel/asks.ts` | What each task is waiting on you for, and how that moves the task. |
+| Suggestions | `core/src/kernel/suggestions.ts` | What extensions propose each task could bind. |
 | RPC server | `core/src/kernel/rpc.ts` | JSON-RPC 2.0 over stdio for the app. |
 | Webhook listener | `core/src/kernel/hooks.ts` | `POST /hooks/<extension>/<name>` on this computer only. |
 | Extension host | `core/src/kernel/kernel.ts` | Loads extensions, hands each its API, routes events between them. |
@@ -74,6 +75,19 @@ How asks move a task:
 
 Asks are kept in the `asks` table, and who moved a task to `waiting` in `waits`.
 
+**Suggestion.** Something an extension proposes a task could bind: `{ id, kind, ref, label, title, reason, source, at }`.
+`source` is the extension that offered it. It is not a binding: nothing routes to it and nothing is written into the
+flow. Tasks and task summaries carry the open ones, newest first.
+
+- Accepting one binds `{ kind, ref, label }` like any other binding, and it leaves the list. So does binding the same
+  thing by hand.
+- Dismissing one is remembered: that `kind` and `ref` is not suggested for that task again, by anyone.
+- What a task already binds is never suggested. `ref` matches without regard to case.
+- Removing the binding that led to a suggestion removes it.
+- A suggestion changes neither a task's state nor its place in the list.
+
+Suggestions are kept in the `suggestions` table.
+
 ## Start-up
 
 1. `main.ts` creates the kernel on the data folder (`VISION_DATA_DIR`, default
@@ -93,7 +107,7 @@ extension. `extensions.list` reports each extension with its `error`, methods, w
 ```
 ~/.vision/
   config.json                the app's settings: AI connection in use, onboarding, the notch (no keys)
-  vision.sqlite              tasks, bindings, events, asks, what has been seen
+  vision.sqlite              tasks, bindings, events, asks, suggestions, what has been seen
   extensions/                your extensions (see extensions.md)
   extension-data/<id>/       one folder per extension, for its own files
     assistant/durable.sqlite the chat assistant's Pi Durable store
@@ -123,6 +137,8 @@ concurrently and each reply carries its request's `id`.
 | `tasks.unbind` | `id`, `kind`, `ref` | The task |
 | `tasks.addEvent` | `id`, `kind`, `source`, `who`, `text`, `note?`, `wake?` | The task |
 | `tasks.settleAsk` | `id`, `ask` (the ask's number) | The task. Settles one ask by hand: "Done" or "Not needed". |
+| `tasks.acceptSuggestion` | `id`, `suggestion` (its number) | The task, now bound to it. |
+| `tasks.dismissSuggestion` | `id`, `suggestion` | The task. It is not suggested to this task again. |
 | `events.recent` | `limit?` | The newest events across all tasks, each with `taskId` and `unread` |
 | `events.unread` | `after?` | Unread events from outside with an id above `after`, oldest first, each with `taskId` and `wakes` |
 | `tasks.markSeen` | `id`, `upTo?` | Marks the flow seen up to the event `upTo`, or all of it. The mark only moves forward. The task |
@@ -166,7 +182,7 @@ concurrently and each reply carries its request's `id`.
 
 | Method | Params | When |
 |---|---|---|
-| `tasks.changed` | `{ id }` (`null` when many changed) | A task was created, bound, unbound, changed state, got an event, had an ask on it change, or had unread events marked seen. |
+| `tasks.changed` | `{ id }` (`null` when many changed) | A task was created, bound, unbound, changed state, got an event, had an ask or a suggestion on it change, or had unread events marked seen. |
 | `sessions.changed` | the session list | The set of sessions, or any session's state, changed. Checked every 5 seconds. |
 | `pi.changed` | `{}` | A pi session connected, left, was renamed or sent a message. |
 

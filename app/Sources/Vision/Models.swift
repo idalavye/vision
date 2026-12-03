@@ -98,6 +98,8 @@ struct VTask: Codable, Identifiable, Hashable, Sendable {
     /// Events from outside that arrived since the flow was last seen.
     var unread: Int?
     var unreadCount: Int { unread ?? 0 }
+    /// What it could bind too, newest first.
+    var suggestions: [BindingSuggestion]?
 }
 
 struct AgentSession: Codable, Identifiable, Hashable, Sendable {

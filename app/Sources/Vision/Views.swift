@@ -650,6 +650,7 @@ struct TaskView: View {
                             if let picker {
                                 BindPicker(task: task, picking: picker) { self.picker = nil }.padding(.top, 12)
                             }
+                            SuggestionList(task: task)
                             AskList(task: task)
                             if let ref = prompting, task.bindings.contains(where: { $0.kind == .session && $0.ref == ref }), let session = model.connectedSession(named: ref) {
                                 PromptBox(session: session, taskId: task.id) { prompting = nil }.id(session.id).padding(.top, 12)

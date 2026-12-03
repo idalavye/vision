@@ -8,6 +8,8 @@ interface Sample {
 	flow: [kind: string, source: EventSource, who: string, text: string, note?: string, detail?: Record<string, unknown>][];
 	/** What the task waits on you for, and how many minutes ago it started to. */
 	asks?: [minutes: number, source: EventSource, text: string, detail: NonNullable<NewAsk["detail"]>][];
+	/** Merge requests offered for binding: ref, title, and the issue they mention. */
+	suggestions?: [ref: string, title: string, issue: string][];
 }
 
 /** The sample tasks from the mockups, for trying the app before Jira, GitLab and Slack are connected. */
@@ -125,6 +127,10 @@ const SAMPLES: Sample[] = [
 			],
 			[8, "slack", "Answer Selin in #payments-eng", { ref: "#payments-eng", excerpt: "@you can you confirm !476 is safe to revert?" }],
 		],
+		suggestions: [
+			["payments/platform/webhook-dispatcher!479", "PAY-1305 Cap the retry backoff at one minute", "PAY-1305"],
+			["payments/web/checkout-bff!91", "Show retried webhooks on the order page", "PAY-1305"],
+		],
 	},
 ];
 
@@ -141,5 +147,8 @@ export function seedSample(store: Store): void {
 		}
 		// Sample history is where things stand, not news.
 		store.markSeen(task.id);
+		for (const [ref, title, issue] of sample.suggestions ?? []) {
+			store.suggestions.suggest(task.id, "gitlab", { kind: "gitlab", ref, label: "open", title, reason: `Mentions ${issue}`, because: { kind: "jira", ref: issue } });
+		}
 	}
 }

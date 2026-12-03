@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { VisionAPI } from "../../api.js";
 import { syncAsks } from "./asks.js";
+import { suggestMergeRequests } from "./suggest.js";
 import { clip, loadJson, message, param, saveJson, serviceAddress } from "../shared.js";
 import { instantUpdates } from "./webhook.js";
 
@@ -40,6 +41,10 @@ export interface MergeRequest {
 	state: string;
 	draft?: boolean;
 	web_url?: string;
+	description?: string | null;
+	source_branch?: string;
+	created_at?: string;
+	references?: { full?: string };
 	head_pipeline?: { id?: number; status?: string } | null;
 	merged_by?: { name?: string } | null;
 }
@@ -128,7 +133,7 @@ export function parseMergeRequest(text: string): { project: string; iid: number 
 	return undefined;
 }
 
-function labelFor(mr: MergeRequest): string {
+export function labelFor(mr: MergeRequest): string {
 	const state = mr.state === "opened" ? (mr.draft ? "draft" : "open") : mr.state;
 	const pipeline = mr.head_pipeline?.status;
 	return pipeline ? `${state} · pipeline ${pipeline}` : state;
@@ -367,6 +372,17 @@ export default function gitlab(vision: VisionAPI): void {
 	timer.unref();
 	vision.on("shutdown", () => clearInterval(timer));
 
+	// --- Suggestions: open merge requests for the Jira issues your tasks bind (./suggest.ts). ---
+	const suggestions = suggestMergeRequests(vision, {
+		every,
+		connection: () => connection,
+		list: (query) => call<MergeRequest[]>(connection as Connection, `/merge_requests?${query}`),
+		read: (ref) => {
+			const parsed = parseMergeRequest(ref);
+			return parsed ? call<MergeRequest>(connection as Connection, mrPath(parsed.project, parsed.iid)) : Promise.reject(new Error("not found"));
+		},
+	});
+
 	const status = () => ({ ...account(), webhook: hooks.status() });
 	const account = () =>
 		connection
@@ -380,7 +396,8 @@ export default function gitlab(vision: VisionAPI): void {
 			if (!connection) return { on: false, detail: "Not connected. Add a token in Settings." };
 			const count = followed === 1 ? "one merge request" : `${followed} merge requests`;
 			const detail = `Connected as @${connection.user.username}. ${hooks.listening(count)}`;
-			return lastError ? { on: followed > 0, detail: `${detail} Problem: ${lastError}` } : { on: true, detail };
+			const unsearched = suggestions.problem() ? ` Suggestions: ${suggestions.problem()}` : "";
+			return lastError ? { on: followed > 0, detail: `${detail} Problem: ${lastError}${unsearched}` } : { on: true, detail: `${detail}${unsearched}` };
 		},
 	});
 
@@ -397,6 +414,8 @@ export default function gitlab(vision: VisionAPI): void {
 		connection = await whoAmI(param(p, "address"), param(p, "token"));
 		lastError = "";
 		await poll().catch(() => undefined);
+		// Not awaited: connecting does not wait for the searches.
+		void suggestions.round();
 		return status();
 	});
 	vision.registerMethod("gitlab.disconnect", () => {
@@ -404,7 +423,11 @@ export default function gitlab(vision: VisionAPI): void {
 		lastError = "";
 		return status();
 	});
-	vision.registerMethod("gitlab.poll", () => poll());
+	vision.registerMethod("gitlab.poll", async () => {
+		const result = await poll();
+		await suggestions.round();
+		return result;
+	});
 
 	vision.registerMethod("gitlab.threads", (p) => threads(param(p, "ref")));
 	vision.registerMethod("gitlab.saveDraft", (p) => {
