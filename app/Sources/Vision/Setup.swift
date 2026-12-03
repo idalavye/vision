@@ -219,7 +219,8 @@ struct AIConnectionEditor: View {
                         .transition(.opacity)
                     }
                 }
-                .background(active ? P.primaryLight : .clear)
+                // A plain rectangle: the list box's own corners do the rounding.
+                .background(active ? P.primaryLight : .clear, in: Rectangle())
             }
             if let provider = form.subject(model) {
                 ModelField(form: form, provider: provider)
@@ -475,7 +476,8 @@ struct ToolsList: View {
                         ToolBody(tool: tool, form: form).padding(.horizontal, 14).padding(.bottom, 14).transition(.opacity)
                     }
                 }
-                .background(row.active ? P.primaryLight : .clear)
+                // A plain rectangle: the list box's own corners do the rounding.
+                .background(row.active ? P.primaryLight : .clear, in: Rectangle())
             } else if row.installsPi {
                 VStack(alignment: .leading, spacing: 0) {
                     Button {
@@ -488,7 +490,8 @@ struct ToolsList: View {
                         PiToolBody().padding(.horizontal, 14).padding(.bottom, 14).transition(.opacity)
                     }
                 }
-                .background(row.active ? P.primaryLight : .clear)
+                // A plain rectangle: the list box's own corners do the rounding.
+                .background(row.active ? P.primaryLight : .clear, in: Rectangle())
             } else {
                 RowHead(name: row.name, hint: row.hint, tag: row.tag, active: row.active)
             }

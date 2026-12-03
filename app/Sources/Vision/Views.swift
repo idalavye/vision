@@ -224,7 +224,7 @@ private struct HoverRow<Content: View>: View {
             content
                 .padding(.horizontal, 8)
                 .frame(minHeight: height)
-                .background(hovering || current ? P.primaryLight : .clear, in: RoundedRectangle(cornerRadius: P.Radius.sm))
+                .background(hovering || current ? P.primaryLight : .clear, in: Rectangle())
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
