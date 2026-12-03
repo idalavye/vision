@@ -6,6 +6,12 @@ struct Newest: Equatable {
     var mine: Bool
 }
 
+/// A spot in such a list that it can be put back to: its end, or so far down from its start.
+enum ScrollPlace: Equatable {
+    case end
+    case offset(CGFloat)
+}
+
 /// Keeps a scroll view on its newest item. It opens at the bottom and follows what arrives while you are there; once
 /// you scroll up it leaves you where you are and offers "Latest". What you send always brings you down. The clear space
 /// above the message box is the content's own bottom padding, since this goes to the edge and not to the last item.
@@ -19,6 +25,10 @@ struct FollowingBottom<Content: View>: View {
     var holding = false
     /// Called when `showing` has been brought into view.
     var shown: () -> Void = {}
+    /// Where you left this list, to start there instead.
+    var resume: ScrollPlace?
+    /// Told where the list is as it moves.
+    var moved: (ScrollPlace) -> Void = { _ in }
     @ViewBuilder var content: Content
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -29,6 +39,8 @@ struct FollowingBottom<Content: View>: View {
     @State private var unseen = false
     /// The first load has been placed, at the top or at the bottom.
     @State private var placed = false
+    /// `resume` has been honoured, so from here the list is yours.
+    @State private var resumed = false
 
     /// How far from the bottom still counts as being there.
     private static var near: CGFloat { 60 }
@@ -42,7 +54,9 @@ struct FollowingBottom<Content: View>: View {
 
     var body: some View {
         ScrollViewReader { proxy in
-            list.task(id: showing) { await reveal(showing, with: proxy) }
+            list
+                .task(id: showing) { await reveal(showing, with: proxy) }
+                .task(id: newest == nil) { await putBack() }
         }
     }
 
@@ -65,6 +79,10 @@ struct FollowingBottom<Content: View>: View {
                     below: geometry.contentSize.height + geometry.contentInsets.bottom - geometry.visibleRect.maxY
                 )
             } action: { old, new in
+                // Until the list is back where it was left, where it happens to be says nothing.
+                if newest != nil, resume == nil || resumed {
+                    moved(new.below <= Self.near ? .end : .offset(new.offset))
+                }
                 if new.below <= Self.near {
                     pinned = true
                     unseen = false
@@ -78,6 +96,11 @@ struct FollowingBottom<Content: View>: View {
             .onChange(of: newest) { old, new in
                 // Something asked for by name is where this change should end up, not the newest.
                 guard let new, new.id != old?.id, showing == nil else { return }
+                // A list going back to where you left it must not be sent to its end by its first load.
+                if old == nil, resume != nil, !resumed {
+                    placed = true
+                    return
+                }
                 if old == nil, fromTop, !placed {
                     // The first load of a list that starts at the top stays there, and what arrives later is offered.
                     pinned = false
@@ -128,6 +151,23 @@ struct FollowingBottom<Content: View>: View {
         guard !Task.isCancelled else { return }
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.3)) { proxy.scrollTo(item, anchor: .center) }
         shown()
+    }
+
+    private func putBack() async {
+        guard let resume, !resumed, newest != nil, showing == nil else { return }
+        // A list that has only just got its items needs a moment to lay them out.
+        try? await Task.sleep(for: .milliseconds(300))
+        guard !Task.isCancelled else { return }
+        placed = true
+        resumed = true
+        switch resume {
+        case .end:
+            pinned = true
+            position.scrollTo(edge: .bottom)
+        case .offset(let y):
+            pinned = false
+            position.scrollTo(y: y)
+        }
     }
 
     private func toBottom(animated: Bool) {

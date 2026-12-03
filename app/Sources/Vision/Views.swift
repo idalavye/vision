@@ -32,7 +32,9 @@ struct RootView: View {
                 // Your tasks stay beside Home, a chat and a task's flow, so switching is one click.
                 if model.onboarded && model.showsRail { TaskRail() }
             }
+            .modifier(HomeArrival())
         }
+        .modifier(HomeFlightLayer())
         .background(P.bg)
         .background(TitleBarChrome())
         .foregroundStyle(P.text)
@@ -81,11 +83,8 @@ private struct TitleBar: View {
                 .padding(.horizontal, 330)
             if model.onboarded {
                 HStack(spacing: 2) {
-                    Button("Home") {
-                        // Back from a chat the page returns the way it left.
-                        withAnimation(model.route == .chat ? .spring(duration: 0.5, bounce: 0.1) : nil) { model.route = .home }
-                    }
-                    .buttonStyle(NavButtonStyle(current: model.route == .home))
+                    HistoryButtons().buttonStyle(NavButtonStyle())
+                    HomeButton()
                     Spacer()
                     NewTaskButton().buttonStyle(NavButtonStyle())
                     Button("Tasks \(model.openCount)") { model.route = .tasks }.buttonStyle(NavButtonStyle(current: model.route == .tasks))
@@ -324,7 +323,7 @@ struct HomeView: View {
                 VStack(spacing: 0) {
                     // A third of the way down when there is room, closer to the top when there is not.
                     Spacer(minLength: 28).frame(maxHeight: 130)
-                    Orb()
+                    Orb().modifier(HomeSeat())
                     Text(model.headline)
                         .font(.vDisplay)
                         .multilineTextAlignment(.center)
@@ -598,7 +597,7 @@ struct TaskView: View {
     var body: some View {
         if let task = model.current {
             VStack(spacing: 0) {
-                FollowingBottom(newest: task.flow?.last.map { Newest(id: $0.id, mine: $0.source == "you") }, showing: model.eventToShow(in: task), fromTop: task.asks?.isEmpty == false && model.eventToShow == nil, holding: picker != nil, shown: { model.eventToShow = nil }) {
+                FollowingBottom(newest: task.flow?.last.map { Newest(id: $0.id, mine: $0.source == "you") }, showing: model.eventToShow(in: task), fromTop: task.asks?.isEmpty == false && model.eventToShow == nil, holding: picker != nil, shown: { model.eventToShow = nil }, resume: model.resume.flatMap { $0.task == task.id ? $0.place : nil }, moved: { model.scrollPlaces[task.id] = $0 }) {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 0) {
                             HStack(spacing: 12) {

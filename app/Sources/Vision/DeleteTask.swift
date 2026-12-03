@@ -98,6 +98,7 @@ extension AppModel {
         }
         if current?.id == id { current = nil }
         dropDeletedTasks()
+        forgetVisits()
         batch.drop(task: id)
         showDockBadge()
     }
