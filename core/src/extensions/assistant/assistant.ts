@@ -62,8 +62,10 @@ function toolsFor(hands: Hands) {
  */
 function providerFor(connection: ActiveConnection) {
 	const def = PROVIDERS[connection.providerId];
-	// A keyless service resolves as configured with no key.
-	const auth = { apiKey: { name: def.name, resolve: async () => ({ auth: connection.apiKey ? { apiKey: connection.apiKey } : {} }) } };
+	// pi-ai's chat completions refuses to run without a key, so a keyless service gets a placeholder, and the null header
+	// keeps the OpenAI SDK from sending it.
+	const keyless = def.keyOptional ? { apiKey: "unused", headers: { Authorization: null } } : {};
+	const auth = { apiKey: { name: def.name, resolve: async () => ({ auth: connection.apiKey ? { apiKey: connection.apiKey } : keyless }) } };
 	if (connection.providerId === "anthropic") {
 		// pi-ai's catalogue knows each model's limits and what it accepts; a model newer than the catalogue gets plain defaults.
 		const known = (ANTHROPIC_MODELS as Record<string, object | undefined>)[connection.model];

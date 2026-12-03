@@ -1085,6 +1085,18 @@ try {
 		);
 		check("a failing service is reported in words", failed !== "resolved" && failed.length > 0, failed);
 
+		// A custom or local service saved without a key is asked all the same, with no Authorization header.
+		for (const [providerId, at, model] of [["custom", address, "team-fast"], ["local", origin, "team-large"]] as const) {
+			await call("connection.use", { providerId, address: at, model });
+			sawKey = "not asked";
+			const unkeyedAnswer = await call<{ text: string }>("chat.send", { text: "What needs me?" }).then(
+				(answered) => answered.text,
+				(error: Error) => error.message,
+			);
+			check(`a ${providerId} service without a key answers`, unkeyedAnswer === "Three tasks are waiting." && sawModel === model, `${sawModel}: ${unkeyedAnswer}`);
+			check(`and the ${providerId} request carries no Authorization header`, sawKey === "", sawKey);
+		}
+
 		// Anthropic, with an API key.
 		const keyless = await call<{ result: string; sentence: string }>("connection.test", { providerId: "anthropic" });
 		check("Anthropic needs a key to test", keyless.result === "no-key", keyless.sentence);
