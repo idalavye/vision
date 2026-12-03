@@ -553,10 +553,17 @@ final class AppModel {
         }
     }
 
-    func createTask(_ title: String) async {
+    /// `binding` is what the task starts out bound to, when it was made from a link or a key.
+    func createTask(_ title: String, binding: NewTaskDraft.Found? = nil) async {
         await run { core in
             let task: VTask = try await core.call("tasks.create", ["title": .string(title)])
+            // Neither the last task's trouble nor its flow belongs on the new one.
+            self.taskProblem = nil
+            self.current = task
             self.route = .task(task.id)
+            if let binding {
+                let _: VTask = try await core.call("tasks.bind", ["id": .string(task.id), "kind": .string(binding.kind.rawValue), "ref": .string(binding.ref), "label": .string(binding.label)])
+            }
         }
     }
 
