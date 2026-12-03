@@ -101,12 +101,14 @@ enum MainWindow {
     static var reopen: (() -> Void)?
 
     private static var current: NSWindow? {
-        NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true && ($0.isVisible || $0.isMiniaturized) }
+        NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true && ($0.isVisible || $0.isMiniaturized || NSApp.isHidden) }
     }
 
-    static var onScreen: Bool { current.map { !$0.isMiniaturized } ?? false }
+    static var onScreen: Bool { !NSApp.isHidden && current.map { !$0.isMiniaturized } ?? false }
 
     static func show() {
+        // A hidden app's windows count as not visible; without this a second one would be opened.
+        NSApp.unhide(nil)
         NSApp.activate(ignoringOtherApps: true)
         guard let window = current else {
             reopen?()

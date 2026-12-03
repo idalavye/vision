@@ -836,7 +836,7 @@ struct SetupView: View {
                     VStack(spacing: 0) {
                         AppearanceRow(selection: $model.appearance)
                         Rectangle().fill(P.border).frame(height: 1)
-                        SwitchRow(title: "Open Vision at login", hint: "Needs a packaged build; not available in this one.", isOn: .constant(false), enabled: false)
+                        LoginItemRow()
                     }
                     Button("Run setup again") { model.runSetupAgain() }.buttonStyle(QuietButtonStyle()).padding(.leading, -8)
                 }

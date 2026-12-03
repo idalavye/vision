@@ -69,7 +69,7 @@ extension Snapshotter {
         center.lastChecked = nil
     }
 
-    private static func picture(_ view: some View, _ appearance: NSAppearance.Name, _ file: URL) async {
+    static func picture(_ view: some View, _ appearance: NSAppearance.Name, _ file: URL) async {
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 440, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: appearance)
         let host = NSHostingView(rootView: view)
