@@ -4,7 +4,9 @@ import { createServer } from "node:http";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
+import { Store } from "./kernel/store.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dataDir = mkdtempSync(join(tmpdir(), "vision-smoke-"));
@@ -12,13 +14,31 @@ const dataDir = mkdtempSync(join(tmpdir(), "vision-smoke-"));
 // Anthropic's model list and streamed Messages API. It starts first so the core can be pointed at it.
 let sawKey = "";
 let sawModel = "";
-const gitlabDemo: { pipeline: string; notes: { id: number; body: string; system: boolean; type: string | null; author: { id: number; name: string } }[]; thread: Record<string, unknown>[]; approved: boolean } = { approved: false, thread: [], pipeline: "running", notes: [{ id: 10, body: "Opened for review.", system: false, type: null as string | null, author: { id: 7, name: "You Yourself" } }] };
-Object.assign(gitlabDemo, {
-	thread: [
-		{ id: 20, body: "The TTL is hard-coded here.", system: false, type: "DiffNote", resolvable: true, resolved: false, author: { id: 7, name: "You Yourself" }, created_at: "2026-12-02T10:00:00Z", position: { new_path: "store.go", old_path: "store.go", new_line: 82, old_line: null } },
-		{ id: 21, body: "Moved it into config. Another look?", system: false, type: "DiffNote", resolvable: true, resolved: false, author: { id: 9, name: "Elif" }, created_at: "2026-12-02T10:04:00Z" },
+const you = { id: 7, name: "You Yourself" };
+const elif = { id: 9, name: "Elif" };
+interface DemoNote {
+	id: number;
+	body: string;
+	system: boolean;
+	type?: string | null;
+	author: { id: number; name: string };
+	[more: string]: unknown;
+}
+const thread: DemoNote[] = [
+	{ id: 20, body: "The TTL is hard-coded here.", system: false, type: "DiffNote", resolvable: true, resolved: false, author: you, created_at: "2026-12-02T10:00:00Z", position: { new_path: "store.go", old_path: "store.go", new_line: 82, old_line: null } },
+	{ id: 21, body: "Moved it into config. Another look?", system: false, type: "DiffNote", resolvable: true, resolved: false, author: elif, created_at: "2026-12-02T10:04:00Z" },
+];
+const gitlabDemo = {
+	pipeline: "running",
+	approved: false,
+	thread,
+	discussions: [
+		// A full page of old system notes, so everything after them is only found by reading the next page.
+		...Array.from({ length: 100 }, (_, n) => ({ id: `old${n}`, individual_note: true, notes: [{ id: n + 100, body: "changed the description", system: true, author: elif }] as DemoNote[] })),
+		{ id: "d1", individual_note: false, notes: thread },
+		{ id: "d2", individual_note: true, notes: [{ id: 205, body: "added 1 commit", system: true, author: elif }] as DemoNote[] },
 	],
-});
+};
 const slackDemo = {
 	thread: [{ ts: "1700000000.000100", user: "U0SELIN", text: "Staging webhooks are timing out again." }],
 	channel: [] as { ts: string; user: string; text: string }[],
@@ -40,7 +60,6 @@ const fake = createServer((request, response) => {
 		if (path === "/projects/demo%2Fpayments/merge_requests/7") {
 			return void reply(200, { iid: 7, title: "Add retry to webhook dispatcher", state: "opened", head_pipeline: { status: gitlabDemo.pipeline } });
 		}
-		if (path === "/projects/demo%2Fpayments/merge_requests/7/notes") return void reply(200, [...gitlabDemo.notes].reverse());
 		if (path === "/projects/demo%2Fpayments/merge_requests/7/diffs") {
 			return void reply(200, [{ old_path: "store.go", new_path: "store.go", diff: "@@ -81,4 +81,4 @@\n func Put() error {\n-\treturn set(30)\n+\treturn set(cfg.TTL)\n }\n" }]);
 		}
@@ -50,16 +69,15 @@ const fake = createServer((request, response) => {
 			return void reply(201, {});
 		}
 		if (path === "/projects/demo%2Fpayments/merge_requests/7/discussions" && request.method === "GET") {
-			return void reply(200, [
-				{ id: "d1", individual_note: false, notes: gitlabDemo.thread },
-				{ id: "d2", individual_note: true, notes: [{ id: 30, body: "added 1 commit", system: true, author: { id: 9, name: "Elif" } }] },
-			]);
+			const size = Number(url.searchParams.get("per_page") ?? 20);
+			const from = (Number(url.searchParams.get("page") ?? 1) - 1) * size;
+			return void reply(200, gitlabDemo.discussions.slice(from, from + size));
 		}
 		if (path === "/projects/demo%2Fpayments/merge_requests/7/discussions/d1/notes" && request.method === "POST") {
 			let body = "";
 			request.on("data", (chunk) => (body += chunk));
 			request.on("end", () => {
-				const note = { id: 22, body: (JSON.parse(body) as { body: string }).body, system: false, type: "DiffNote", resolvable: true, resolved: false, author: { id: 7, name: "You Yourself" }, created_at: "2026-12-02T10:05:00Z" };
+				const note = { id: 220, body: (JSON.parse(body) as { body: string }).body, system: false, type: "DiffNote", resolvable: true, resolved: false, author: you, created_at: "2026-12-02T10:05:00Z" };
 				gitlabDemo.thread.push(note);
 				reply(201, note);
 			});
@@ -270,7 +288,11 @@ try {
 	await call("tasks.setState", { id: demo.id, state: "later" });
 	const firstLook = await call<{ checked: number; delivered: number }>("gitlab.poll");
 	check("the first look replays nothing", firstLook.checked === 1 && firstLook.delivered === 0, firstLook);
-	gitlabDemo.notes.push({ id: 11, body: "Does the retry cover a 502 from the provider?", system: false, type: "DiffNote", author: { id: 9, name: "Elif" } });
+	gitlabDemo.discussions.push({
+		id: "d3",
+		individual_note: false,
+		notes: [{ id: 210, body: "Does the retry cover a 502 from the provider?", system: false, type: "DiffNote", author: elif, position: { new_path: "retry.go", old_path: "retry.go", new_line: 14, old_line: null } }],
+	});
 	gitlabDemo.pipeline = "failed";
 	const secondLook = await call<{ delivered: number }>("gitlab.poll");
 	const afterLab = await call<{ state: string; last: string; flow: { kind: string; who: string }[]; bindings: { kind: string; label: string }[] }>("tasks.get", { id: demo.id });
@@ -284,7 +306,7 @@ try {
 	}
 	const review = await call<Review>("gitlab.threads", { ref: mr.ref });
 	const first = review.threads[0];
-	check("a merge request's threads come with their lines", review.threads.length === 1 && first?.file === "store.go" && first.line === 82 && first.hunk.some((l) => l.sign === "+" && l.text.includes("cfg.TTL")), `${first?.file}:${first?.line}`);
+	check("a merge request's threads come with their lines", review.threads.length === 2 && first?.file === "store.go" && first.line === 82 && first.hunk.some((l) => l.sign === "+" && l.text.includes("cfg.TTL")), `${first?.file}:${first?.line}`);
 	check("the lines stop where the file does", first?.hunk.length === 4 && first.hunk[3]?.text === "}", first?.hunk.length);
 	check("a thread someone else answered last needs your reply", first?.status === "needs-reply" && first.notes.map((n) => n.who).join(",") === "You,Elif", first?.status);
 	await call("gitlab.saveDraft", { ref: mr.ref, discussion: "d1", text: "Looks good, resolving.", by: "vision" });
@@ -301,6 +323,49 @@ try {
 	const approvedNow = await call<Review>("gitlab.approve", { ref: mr.ref });
 	const revoked = await call<Review>("gitlab.unapprove", { ref: mr.ref });
 	check("approving shows as approved, and can be revoked", !sent.approved && approvedNow.approved && !revoked.approved);
+
+	// What a comment's event says about its thread.
+	interface Flow {
+		state: string;
+		flow: { kind: string; who: string; text: string; note: string | null; detail: { ref: string; discussion: string; place: string; answers?: { who: string; excerpt: string } } | null }[];
+	}
+	const mineSent = (await call<Flow>("tasks.get", { id: demo.id })).flow.find((e) => e.text === "“Looks good, resolving.”");
+	check("your sent reply is a Reply to the note before it", mineSent?.kind === "Reply" && mineSent.who === "You" && mineSent.detail?.answers?.who === "Elif", mineSent?.detail);
+	await call("tasks.setState", { id: demo.id, state: "later" });
+	gitlabDemo.thread.push({ id: 230, body: "Thanks, one nit left.", system: false, type: "DiffNote", author: elif });
+	gitlabDemo.discussions.push({ id: "d4", individual_note: true, notes: [{ id: 231, body: "Can this ship today?", system: false, type: null, author: elif }] });
+	const talk = await call<{ delivered: number }>("gitlab.poll");
+	const heardLab = await call<Flow>("tasks.get", { id: demo.id });
+	const answer = heardLab.flow.find((e) => e.text === "“Thanks, one nit left.”");
+	check(
+		"a reply carries the note it answers, its discussion and its place",
+		answer?.kind === "Reply" && answer.detail?.ref === mr.ref && answer.detail.discussion === "d1" && answer.detail.place === "store.go:82" && answer.detail.answers?.who === "You" && answer.detail.answers.excerpt === "Looks good, resolving." && answer.note === "On !7 Add retry to webhook dispatcher",
+		answer?.detail,
+	);
+	const opening = heardLab.flow.find((e) => e.text.includes("502"));
+	const general = heardLab.flow.find((e) => e.text === "“Can this ship today?”");
+	check("a first note says where it is and claims to answer nothing", opening?.kind === "Review comment" && opening.detail?.place === "retry.go:14" && opening.detail.discussion === "d3" && !("answers" in opening.detail), opening?.detail);
+	check("a comment on the merge request as a whole is General", general?.kind === "Comment" && general.detail?.place === "General" && !general.detail.answers && talk.delivered === 2 && heardLab.state === "waiting", general?.detail);
+	await call("tasks.setState", { id: demo.id, state: "later" });
+	gitlabDemo.thread.push({ id: 240, body: "Fixed the nit.", system: false, type: "DiffNote", author: you });
+	const own = await call<{ delivered: number }>("gitlab.poll");
+	check("your own reply does not wake the task", own.delivered === 1 && (await call<Flow>("tasks.get", { id: demo.id })).state === "later");
+	check("an event without detail says so", heardLab.flow.some((e) => e.kind === "Pipeline" && e.detail === null));
+
+	// A database from before events had a detail column.
+	const oldFile = join(dataDir, "old.sqlite");
+	const old = new DatabaseSync(oldFile);
+	old.exec(`CREATE TABLE tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, state TEXT NOT NULL, last TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+		CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, kind TEXT NOT NULL, source TEXT NOT NULL, who TEXT NOT NULL, text TEXT NOT NULL, note TEXT, at TEXT NOT NULL);
+		INSERT INTO tasks VALUES ('T-1', 'Old', 'later', '', '2026-01-01', '2026-01-01');
+		INSERT INTO events (task_id, kind, source, who, text, at) VALUES ('T-1', 'Comment', 'gitlab', 'Elif', 'Before.', '2026-01-01');`);
+	old.close();
+	new Store(oldFile).close();
+	const reopened = new Store(oldFile);
+	reopened.addEvent("T-1", { kind: "Reply", source: "gitlab", who: "Elif", text: "After.", detail: { discussion: "d1" } });
+	const kept = reopened.getTask("T-1")?.flow;
+	check("an old database without the detail column still opens", kept?.[0]?.text === "Before." && kept[0].detail === null && kept[1]?.detail?.discussion === "d1", kept?.length);
+	reopened.close();
 
 	// Slack, against the stand-in: a thread followed always, a channel followed when related.
 	const badSlack = await call<{ ok: boolean; sentence: string }>("slack.test", { token: "xoxp-wrong" });

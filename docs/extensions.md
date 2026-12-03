@@ -82,8 +82,20 @@ It returns the ids of the tasks it reached, which is an empty list when no task 
 parked task back to "waiting on you"; use it for things that need the engineer and leave it off for things that only
 inform.
 
-An event is `{ kind, who, text, note?, source?, at? }`. `source` defaults to the binding kind for `deliver` and to the
-extension's id for `tasks.addEvent`. `at` is ISO 8601 and defaults to now.
+An event is `{ kind, who, text, note?, detail?, source?, at? }`. `source` defaults to the binding kind for `deliver` and
+to the extension's id for `tasks.addEvent`. `at` is ISO 8601 and defaults to now. `detail` is a JSON object of your own
+for facts that do not belong in the words. The kernel stores it and returns it with the event; never put a token in it.
+
+The app reads one shape of it, from `gitlab`'s comment events:
+
+| Field | Meaning |
+|---|---|
+| `ref` | The merge request's binding ref. |
+| `discussion` | The id of the discussion the note is in. |
+| `place` | `path/file.ts:83`, or `General`. |
+| `answers` | `{ who, excerpt }` of the note before it. Absent on the first note of a discussion. |
+
+With these the task's flow shows what a reply answers, and a click opens that thread.
 
 ### `vision.on(event, handler)`
 

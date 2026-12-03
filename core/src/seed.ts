@@ -4,7 +4,7 @@ interface Sample {
 	title: string;
 	state: TaskState;
 	bindings: [Binding["kind"], string, string][];
-	flow: [kind: string, source: EventSource, who: string, text: string, note?: string][];
+	flow: [kind: string, source: EventSource, who: string, text: string, note?: string, detail?: Record<string, unknown>][];
 }
 
 /** The sample tasks from the mockups, for trying the app before Jira, GitLab and Slack are connected. */
@@ -75,6 +75,22 @@ const SAMPLES: Sample[] = [
 		],
 		flow: [
 			["Opened", "gitlab", "You", "Opened !476 Add retry to webhook dispatcher"],
+			[
+				"Review comment",
+				"gitlab",
+				"Elif",
+				"“This retries a 4xx too. Should only timeouts and 5xx go round again?”",
+				"On !476 Add retry to webhook dispatcher",
+				{ ref: "!476", discussion: "d1", place: "dispatch/retry.go:48" },
+			],
+			[
+				"Reply",
+				"gitlab",
+				"Deniz",
+				"“Raised it to 10 seconds, the provider is slower on staging.”",
+				"On !476 Add retry to webhook dispatcher",
+				{ ref: "!476", discussion: "d2", place: "dispatch/client.go:21", answers: { who: "You", excerpt: "Is 2 seconds enough of a timeout for the first attempt?" } },
+			],
 			["Message", "slack", "Selin · #payments-eng", "“Staging webhooks are timing out again since the dispatcher change landed.”"],
 			["Pipeline", "gitlab", "Pipeline", "Failed on !476. The integration-tests job timed out."],
 			[
@@ -93,7 +109,7 @@ export function seedSample(store: Store): void {
 	for (const sample of SAMPLES) {
 		const task = store.createTask(sample.title, sample.state);
 		for (const [kind, ref, label] of sample.bindings) store.bind(task.id, { kind, ref, label });
-		for (const [kind, source, who, text, note] of sample.flow) store.addEvent(task.id, { kind, source, who, text, note: note ?? null });
+		for (const [kind, source, who, text, note, detail] of sample.flow) store.addEvent(task.id, { kind, source, who, text, note: note ?? null, detail: detail ?? null });
 		// addEvent keeps the state; restore the sample's own.
 		store.setState(task.id, sample.state);
 	}

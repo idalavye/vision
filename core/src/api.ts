@@ -24,6 +24,11 @@ export interface NewEvent {
 	who: string;
 	text: string;
 	note?: string | null;
+	/**
+	 * Structured facts about the event, as the extension defines them, kept as JSON and handed to the app as they are.
+	 * GitLab puts a comment's thread here. Never a token.
+	 */
+	detail?: Record<string, unknown> | null;
 	/** Where it came from; decides the glyph. Defaults to the binding kind it was delivered to, or the extension's id. */
 	source?: string;
 	/** ISO 8601. Defaults to now. */

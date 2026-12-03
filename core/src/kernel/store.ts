@@ -24,6 +24,8 @@ export interface FlowEvent {
 	who: string;
 	text: string;
 	note: string | null;
+	/** Structured facts an extension attached, or null. The kernel stores them and does not read them. */
+	detail: Record<string, unknown> | null;
 	at: string;
 }
 
@@ -75,10 +77,25 @@ CREATE TABLE IF NOT EXISTS events (
 	who TEXT NOT NULL,
 	text TEXT NOT NULL,
 	note TEXT,
+	detail TEXT,
 	at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS events_by_task ON events (task_id, id);
 `;
+
+const EVENT_COLUMNS = "id, kind, source, who, text, note, detail, at";
+
+type EventRow<T extends FlowEvent = FlowEvent> = Omit<T, "detail"> & { detail: string | null };
+
+function readEvent<T extends FlowEvent>(row: EventRow<T>): T {
+	let detail: FlowEvent["detail"] = null;
+	try {
+		detail = row.detail ? (JSON.parse(row.detail) as FlowEvent["detail"]) : null;
+	} catch {
+		// A detail that cannot be read costs the extra facts, not the task.
+	}
+	return { ...row, detail } as unknown as T;
+}
 
 /** Vision's own state: tasks, what is bound to each, and the events that flowed into it. */
 export class Store {
@@ -89,6 +106,13 @@ export class Store {
 		this.db = new DatabaseSync(file);
 		this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
 		this.db.exec(SCHEMA);
+		this.addMissingColumn("events", "detail", "TEXT");
+	}
+
+	/** There are no migrations: a database made before a nullable column existed gets it here. */
+	private addMissingColumn(table: string, column: string, type: string): void {
+		const columns = this.db.prepare(`PRAGMA table_info(${table})`).all() as unknown as { name: string }[];
+		if (!columns.some((existing) => existing.name === column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
 	}
 
 	close(): void {
@@ -129,10 +153,8 @@ export class Store {
 	getTask(id: string): Task | undefined {
 		const row = this.db.prepare("SELECT * FROM tasks WHERE id = ?").get(id) as TaskRow | undefined;
 		if (!row) return undefined;
-		const flow = this.db
-			.prepare("SELECT id, kind, source, who, text, note, at FROM events WHERE task_id = ? ORDER BY id")
-			.all(id) as unknown as FlowEvent[];
-		return { ...this.summary(row), flow };
+		const events = this.db.prepare(`SELECT ${EVENT_COLUMNS} FROM events WHERE task_id = ? ORDER BY id`).all(id) as unknown as EventRow[];
+		return { ...this.summary(row), flow: events.map((event) => readEvent(event)) };
 	}
 
 	createTask(title: string, state: TaskState = "later"): Task {
@@ -180,13 +202,17 @@ export class Store {
 	}
 
 	/** Appends to a task's flow. `wake` moves a parked task back to "waiting on you". */
-	addEvent(id: string, event: Omit<FlowEvent, "id" | "at" | "note"> & { note?: string | null; at?: string }, wake = false): Task | undefined {
+	addEvent(
+		id: string,
+		event: Omit<FlowEvent, "id" | "at" | "note" | "detail"> & { note?: string | null; detail?: FlowEvent["detail"]; at?: string },
+		wake = false,
+	): Task | undefined {
 		const task = this.getTask(id);
 		if (!task) return undefined;
 		const at = event.at ?? new Date().toISOString();
 		this.db
-			.prepare("INSERT INTO events (task_id, kind, source, who, text, note, at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-			.run(id, event.kind, event.source, event.who, event.text, event.note ?? null, at);
+			.prepare("INSERT INTO events (task_id, kind, source, who, text, note, detail, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+			.run(id, event.kind, event.source, event.who, event.text, event.note ?? null, event.detail ? JSON.stringify(event.detail) : null, at);
 		const state: TaskState = wake && task.state !== "waiting" ? "waiting" : task.state;
 		this.db.prepare("UPDATE tasks SET last = ?, state = ?, updated_at = ? WHERE id = ?").run(`${event.kind}: ${event.text}`, state, at, id);
 		return this.getTask(id);
@@ -194,8 +220,9 @@ export class Store {
 
 	/** The newest events across every task, newest first: the "live" stream on Home. */
 	recentEvents(limit = 20): (FlowEvent & { taskId: string })[] {
-		return this.db
-			.prepare("SELECT id, task_id AS taskId, kind, source, who, text, note, at FROM events ORDER BY id DESC LIMIT ?")
-			.all(limit) as unknown as (FlowEvent & { taskId: string })[];
+		const events = this.db
+			.prepare(`SELECT task_id AS taskId, ${EVENT_COLUMNS} FROM events ORDER BY id DESC LIMIT ?`)
+			.all(limit) as unknown as EventRow<FlowEvent & { taskId: string }>[];
+		return events.map((event) => readEvent<FlowEvent & { taskId: string }>(event));
 	}
 }
