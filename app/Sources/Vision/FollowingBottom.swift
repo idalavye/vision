@@ -11,8 +11,12 @@ struct Newest: Equatable {
 /// above the message box is the content's own bottom padding, since this goes to the edge and not to the last item.
 struct FollowingBottom<Content: View>: View {
     var newest: Newest?
+    /// An item asked for by name, once it is in the list. It wins over starting at the newest.
+    var showing: AnyHashable?
     /// Something above the list is open and must stay put, such as the box that binds to a task.
     var holding = false
+    /// Called when `showing` has been brought into view.
+    var shown: () -> Void = {}
     @ViewBuilder var content: Content
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -33,6 +37,12 @@ struct FollowingBottom<Content: View>: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            list.task(id: showing) { await reveal(showing, with: proxy) }
+        }
+    }
+
+    private var list: some View {
         content
             .scrollPosition($position)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
@@ -58,7 +68,8 @@ struct FollowingBottom<Content: View>: View {
                 if pinned, !holding, new.height < old.height { position.scrollTo(edge: .bottom) }
             }
             .onChange(of: newest) { old, new in
-                guard let new, new.id != old?.id else { return }
+                // Something asked for by name is where this change should end up, not the newest.
+                guard let new, new.id != old?.id, showing == nil else { return }
                 // The first load is where you start, not something that arrived, so it does not travel there.
                 if new.mine || old == nil {
                     toBottom(animated: old != nil)
@@ -92,6 +103,16 @@ struct FollowingBottom<Content: View>: View {
                 }
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: unseen)
+    }
+
+    private func reveal(_ item: AnyHashable?, with proxy: ScrollViewProxy) async {
+        guard let item else { return }
+        pinned = false
+        // A list that has only just appeared, or only just got its items, needs a moment to lay them out.
+        try? await Task.sleep(for: .milliseconds(300))
+        guard !Task.isCancelled else { return }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.3)) { proxy.scrollTo(item, anchor: .center) }
+        shown()
     }
 
     private func toBottom(animated: Bool) {

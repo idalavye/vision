@@ -472,7 +472,7 @@ private struct StreamRow: View {
     let event: FlowEvent
     var body: some View {
         HoverRow(height: 44) {
-            if let id = event.taskId { Task { await model.open(id) } }
+            if let id = event.taskId { Task { await model.open(id, showing: event.id) } }
         } content: {
             HStack(spacing: 10) {
                 if let id = event.taskId { IDChip(text: id).frame(minWidth: 38) }
@@ -562,7 +562,7 @@ struct TaskView: View {
     var body: some View {
         if let task = model.current {
             VStack(spacing: 0) {
-                FollowingBottom(newest: task.flow?.last.map { Newest(id: $0.id, mine: $0.source == "you") }, holding: picker != nil) {
+                FollowingBottom(newest: task.flow?.last.map { Newest(id: $0.id, mine: $0.source == "you") }, showing: model.eventToShow(in: task), holding: picker != nil, shown: { model.eventToShow = nil }) {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 0) {
                             HStack(spacing: 12) {
@@ -614,7 +614,7 @@ struct TaskView: View {
                             let flow = task.flow ?? []
                             VStack(alignment: .leading, spacing: 0) {
                                 ForEach(flow) { event in
-                                    FlowStep(event: event, last: event.id == flow.last?.id).id(event.id)
+                                    FlowStep(event: event, last: event.id == flow.last?.id).modifier(EventMark(id: event.id, last: event.id == flow.last?.id)).id(event.id)
                                 }
                             }
                             .padding(.top, 32)
