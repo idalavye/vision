@@ -27,6 +27,7 @@ short `- ` line per change. `scripts/bump-version.mjs` turns Unreleased into the
 - The newest messages and events stay readable above the message box.
 - A custom or local AI service that needs no key works without one.
 - Fixed: a Keychain question no longer leaves the window empty, and quitting no longer leaves the core running.
+- Fixed: two copies of Vision open at once no longer both write to the same data. The second one says so instead.
 - The disk image opens to a drag-to-Applications window.
 
 ## 0.1.2 - 2026-12-02

@@ -1,3 +1,4 @@
+import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Extension } from "./api.js";
@@ -9,7 +10,8 @@ import sessions from "./extensions/sessions/index.js";
 import slack from "./extensions/slack/index.js";
 import webhooks from "./extensions/webhooks.js";
 import { Kernel } from "./kernel/kernel.js";
-import { RpcError } from "./kernel/rpc.js";
+import { holdFolder } from "./kernel/lock.js";
+import { RpcError, RpcServer } from "./kernel/rpc.js";
 import { seedSample } from "./seed.js";
 
 /** What ships with Vision. Each is an ordinary extension: it gets the same API a user's extension gets. */
@@ -25,6 +27,19 @@ const BUILT_IN: [string, Extension][] = [
 
 // Everything Vision keeps lives in one folder in your home directory: ~/.vision.
 const dataDir = process.env.VISION_DATA_DIR ?? join(homedir(), ".vision");
+
+mkdirSync(dataDir, { recursive: true });
+if (!(await holdFolder(dataDir))) {
+	// Another core has this folder. This one opens nothing and stays up only to say so: the app shows what a call
+	// answers, where a core that just vanished would read as a crash.
+	console.error("[vision-core] another core already holds", dataDir);
+	const busy = new RpcServer().otherwise(() => {
+		throw new RpcError(-32004, "Another Vision is already open with the same data. Quit it, then open this one again.");
+	});
+	await busy.listen();
+	process.exit(0);
+}
+
 const kernel = new Kernel(dataDir);
 
 await kernel.start(Number(process.env.VISION_HOOKS_PORT ?? 4747));

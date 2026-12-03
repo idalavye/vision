@@ -473,6 +473,55 @@ function checkOldDatabase(): void {
 	check("an old database opens, and a task whose reason is unknown stays put", task?.asks.length === 0 && task.waitingBy === null && after?.state === "waiting", after);
 }
 
+/** A second core on the same folder opens nothing: it says why, and the first one goes on working. */
+async function checkLock(): Promise<void> {
+	const second = spawn(process.execPath, [join(here, "main.js")], { env: { ...process.env, VISION_DATA_DIR: dataDir, VISION_HOOKS_PORT: "0" }, stdio: ["pipe", "pipe", "ignore"] });
+	const answer = await new Promise<{ error?: { message: string } }>((resolve) => {
+		let text = "";
+		second.stdout.setEncoding("utf8");
+		second.stdout.on("data", (chunk: string) => {
+			text += chunk;
+			if (text.includes("\n")) resolve(JSON.parse(text.slice(0, text.indexOf("\n"))));
+		});
+		second.once("exit", () => resolve({}));
+		second.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tasks.list", params: {} })}\n`);
+	});
+	check("a second core on the same data says another Vision is open", answer.error?.message.startsWith("Another Vision is already open") === true, answer);
+	const gone = new Promise<number | null>((resolve) => second.once("exit", resolve));
+	second.stdin.end();
+	check("and leaves when its app does", (await gone) === 0);
+	const still = await call<unknown[]>("tasks.list");
+	check("the first core goes on working", Array.isArray(still) && still.length > 0);
+
+	// A core that was killed leaves its socket file behind. The next core takes the folder all the same.
+	const folder = mkdtempSync(join(tmpdir(), "vision-smoke-lock-"));
+	const core = () => spawn(process.execPath, [join(here, "main.js")], { env: { ...process.env, VISION_DATA_DIR: folder, VISION_HOOKS_PORT: "0" }, stdio: ["pipe", "pipe", "ignore"] });
+	const lists = (child: ReturnType<typeof core>) =>
+		new Promise<{ result?: unknown; error?: unknown }>((resolve) => {
+			let text = "";
+			child.stdout.setEncoding("utf8");
+			child.stdout.on("data", (chunk: string) => {
+				text += chunk;
+				if (text.includes("\n")) resolve(JSON.parse(text.slice(0, text.indexOf("\n"))));
+			});
+			child.once("exit", () => resolve({}));
+			child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tasks.list", params: {} })}\n`);
+		});
+	const killed = core();
+	await lists(killed);
+	const dead = new Promise((resolve) => killed.once("exit", resolve));
+	killed.kill("SIGKILL");
+	await dead;
+	const left = statSync(join(folder, "core.lock"), { throwIfNoEntry: false }) !== undefined;
+	const next = core();
+	const served = await lists(next);
+	check("a lock left by a core that died is replaced", left && Array.isArray(served.result), { left, served });
+	const ended = new Promise((resolve) => next.once("exit", resolve));
+	next.stdin.end();
+	await ended;
+	rmSync(folder, { recursive: true, force: true });
+}
+
 /** Deleting a task: everything kept for it goes, and nothing that comes in afterwards brings any of it back. */
 async function checkDelete(): Promise<void> {
 	// A Jira of this check's own, with one issue only the doomed task binds.
@@ -1049,6 +1098,7 @@ try {
 	await smokePi({ call, check, dataDir, agentDir: piAgentDir });
 	await smokeJira({ call, check, dataDir });
 	await checkDelete();
+	await checkLock();
 
 	const address = `${origin}/v1`;
 	try {

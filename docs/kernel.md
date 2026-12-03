@@ -99,8 +99,11 @@ Suggestions are kept in the `suggestions` table.
 
 ## Start-up
 
-1. `main.ts` creates the kernel on the data folder (`VISION_DATA_DIR`, default
-   `~/.vision`) and opens `vision.sqlite`.
+1. `main.ts` takes the data folder (`VISION_DATA_DIR`, default `~/.vision`) for itself: it listens on the socket
+   `core.lock` in it. If another core answers there, this one opens nothing. It answers every call with
+   "Another Vision is already open with the same data." and leaves when the app closes stdin. A lock left by a core
+   that died is replaced.
+   Then it creates the kernel on the folder and opens `vision.sqlite`.
 2. The webhook listener starts on `127.0.0.1`, port `VISION_HOOKS_PORT` (default `4747`). If that port is taken, it
    takes any free port for this run and logs which. `0` asks for a free port outright.
 3. The built-in extensions load, in order: `sessions`, `pi`, `assistant`, `webhooks`, `gitlab`, `slack`, `jira`.
@@ -117,6 +120,7 @@ extension. `extensions.list` reports each extension with its `error`, methods, w
 ~/.vision/
   config.json                the app's settings: AI connection in use, onboarding, the notch (no keys)
   vision.sqlite              tasks, bindings, events, asks, suggestions, what has been seen
+  core.lock                  a socket the running core listens on, so a second core knows the folder is taken
   extensions/                your extensions (see extensions.md)
   extension-data/<id>/       one folder per extension, for its own files
     assistant/durable.sqlite the chat assistant's Pi Durable store, images you sent included

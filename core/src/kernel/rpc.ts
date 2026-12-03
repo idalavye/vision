@@ -24,7 +24,14 @@ interface Request {
 
 export class RpcServer {
 	private readonly handlers = new Map<string, Handler>();
+	private fallback: Handler | undefined;
 	private buffer = "";
+
+	/** Answers every method that has no handler of its own, for a core that can only say why it is not serving. */
+	otherwise(handler: Handler): this {
+		this.fallback = handler;
+		return this;
+	}
 
 	on(method: string, handler: Handler): this {
 		this.handlers.set(method, handler);
@@ -49,7 +56,7 @@ export class RpcServer {
 			return;
 		}
 		const id = request.id ?? null;
-		const handler = request.method ? this.handlers.get(request.method) : undefined;
+		const handler = request.method ? (this.handlers.get(request.method) ?? this.fallback) : undefined;
 		if (!handler) {
 			if (id !== null) this.write({ jsonrpc: "2.0", id, error: { code: -32601, message: `Unknown method: ${request.method}` } });
 			return;
