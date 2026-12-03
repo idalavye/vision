@@ -73,7 +73,7 @@ Asks are kept in the `asks` table, and who moved a task to `waiting` in `waits`.
    `~/.vision`) and opens `vision.sqlite`.
 2. The webhook listener starts on `127.0.0.1`, port `VISION_HOOKS_PORT` (default `4747`). If that port is taken, it
    takes any free port for this run and logs which. `0` asks for a free port outright.
-3. The built-in extensions load, in order: `sessions`, `pi`, `assistant`, `webhooks`, `gitlab`, `slack`.
+3. The built-in extensions load, in order: `sessions`, `pi`, `assistant`, `webhooks`, `gitlab`, `slack`, `jira`.
 4. Your extensions load from `<data folder>/extensions/`, in name order.
 5. The kernel serves the app until the app closes stdin. Then every `shutdown` listener runs, the listener closes, and
    the store closes.
@@ -142,6 +142,9 @@ concurrently and each reply carries its request's `id`.
 | `gitlab.status`, `slack.status` | gitlab, slack | Whether it is connected, as whom, and how much it follows. |
 | `gitlab.resolve`, `slack.resolve` | gitlab, slack | Turns a pasted link or name into the ref to bind, `{ ref, label }`, after checking it exists. |
 | `gitlab.poll`, `slack.poll` | gitlab, slack | Reads once now instead of waiting for the next round. |
+| `jira.test`, `jira.connect` | jira | As above, with `{ address, email?, token }`. With an email it is Jira Cloud, without one Data Center. |
+| `jira.disconnect`, `jira.status`, `jira.poll` | jira | As above. |
+| `jira.resolve` | jira | Turns an issue's link or key into `{ ref, label }`, the label being its status. |
 | `gitlab.threads` | gitlab | A merge request's discussions in order, each with its lines, its notes and its draft reply. |
 | `gitlab.saveDraft` | gitlab | Keeps a reply beside a thread without sending it; empty text discards it. |
 | `gitlab.reply`, `gitlab.setResolved`, `gitlab.approve`, `gitlab.unapprove` | gitlab | The only calls that write to GitLab. Each is one button the engineer presses. |
