@@ -51,14 +51,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { await Snapshotter.run(to: folder) }
             return
         }
+        // Only readable now. Opened at login, Vision starts hidden: the notch is there and no window comes forward.
+        let atLogin = LoginItem.openedAtLogin(NSAppleEventManager.shared().currentAppleEvent)
         SystemNotifications.listen()
         // Run from `swift run` there is no bundle, so ask to be a regular, foreground app.
         NSApp.setActivationPolicy(.regular)
-        NSApp.activate(ignoringOtherApps: true)
+        if !atLogin { NSApp.activate(ignoringOtherApps: true) }
         let model = AppModel.shared
         showNotch(Settings.flag("notch.enabled", default: true))
         UpdateCenter.shared.start()
         model.onNotchToggle = { [weak self] on in self?.showNotch(on) }
+        if atLogin {
+            notch?.canHide = false
+            // Hidden, not closed: the window's view still loads, and that is what starts the core.
+            NSApp.hide(nil)
+        }
+    }
+
+    /// From here on, hiding Vision takes the notch with it, as it always has.
+    func applicationDidUnhide(_ notification: Notification) {
+        notch?.canHide = true
     }
 
     private func showNotch(_ on: Bool) {

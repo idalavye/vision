@@ -34,8 +34,10 @@ struct UpdateSheets: ViewModifier {
             .task {
                 // A sheet asked for before the window is on screen can be lost.
                 try? await Task.sleep(for: .milliseconds(800))
-                updates.presentNews()
+                // Opened at login the window is hidden, and the news waits until it is shown.
+                if !NSApp.isHidden { updates.presentNews() }
             }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didUnhideNotification)) { _ in updates.presentNews() }
     }
 }
 

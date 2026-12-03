@@ -283,6 +283,7 @@ struct NotchView: View {
 
     private func show(_ id: String) {
         state.close()
+        NSApp.unhide(nil)
         NSApp.activate(ignoringOtherApps: true)
         if NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true }) == nil { openWindow(id: "main") }
         Task { await model.open(id) }
