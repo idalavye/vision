@@ -231,7 +231,7 @@ extension AppModel {
     /// After each refresh: the open task is read, the Dock badge follows, and what arrived is held for a notification.
     func noticeNews() async {
         await markSeenIfLooking()
-        if Snapshotter.folder == nil { NSApp.dockTile.badgeLabel = unreadTasks > 0 ? "\(unreadTasks)" : nil }
+        showDockBadge()
         guard let core, let after = announcedThrough else { return }
         guard let news: [FlowEvent] = try? await core.call("events.unread", ["after": .int(after)]) else { return }
         // Refreshes overlap; whichever answers first claims the events.
@@ -241,6 +241,10 @@ extension AppModel {
         batch.hold(fresh.filter { event in
             (!notifyOnlyNeeded || event.wakes == true) && !isLooking(at: event.taskId ?? "")
         })
+    }
+
+    func showDockBadge() {
+        if Snapshotter.folder == nil { NSApp.dockTile.badgeLabel = unreadTasks > 0 ? "\(unreadTasks)" : nil }
     }
 
     /// Marks the open task read, up to the last event its flow shows.
@@ -263,7 +267,9 @@ extension AppModel {
         notificationPermission = await SystemNotifications.ask() ?? notificationPermission
         guard notificationPermission == .allowed else { return }
         let titles = Dictionary(tasks.map { ($0.id, $0.title) }) { first, _ in first }
-        for notice in Notice.make(for: news, titles: titles) { await SystemNotifications.post(notice) }
+        // One may have been deleted while macOS was being asked.
+        let kept = news.filter { !deletedTasks.contains($0.taskId ?? "") }
+        for notice in Notice.make(for: kept, titles: titles) { await SystemNotifications.post(notice) }
     }
 
     func checkNotificationPermission() async {

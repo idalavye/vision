@@ -29,6 +29,8 @@ final class AppModel {
         }
     }
     var tasks: [VTask] = []
+    /// Tasks deleted in this run, so nothing already on its way brings one back to a screen.
+    @ObservationIgnored var deletedTasks: Set<String> = []
     var sessions: [AgentSession] = []
     /// Which pi sessions can receive, and what they said. Nil when the core has no `pi` extension.
     var piLink: PiLink?
@@ -164,10 +166,19 @@ final class AppModel {
             async let sources: [WatchSource] = core.call("sources.list")
             async let current: Current = core.call("connection.current")
             (self.tasks, self.sessions, self.stream, self.sources) = try await (tasks, sessions, stream, sources)
+            dropDeletedTasks()
             modelName = try await current.model.flatMap { $0.isEmpty ? nil : $0 }
             piLink = try? await core.call("pi.status")
             if toolsConnected.contains("gitlab") { gitlabWebhook = try await core.call("gitlab.webhook") }
-            if case .task(let id) = route { self.current = try await core.call("tasks.get", ["id": .string(id)]) }
+            if case .task(let id) = route, !deletedTasks.contains(id) {
+                do {
+                    let shown: VTask = try await core.call("tasks.get", ["id": .string(id)])
+                    if !deletedTasks.contains(id) { self.current = shown }
+                } catch {
+                    // Deleted while it was being read.
+                    if !deletedTasks.contains(id) { throw error }
+                }
+            }
             problem = nil
             loaded = true
             await noticeNews()
@@ -513,11 +524,14 @@ final class AppModel {
             let _: VTask = try await core.call("tasks.addEvent", ["id": .string(task.id), "kind": "Answer", "source": "vision", "who": "Vision", "text": .string(answer.text)])
             await refresh()
         } catch {
-            taskProblem = error.localizedDescription
+            // Deleted while the answer was on its way: there is nowhere to say it.
+            if !deletedTasks.contains(task.id) { taskProblem = error.localizedDescription }
         }
     }
 
     func open(_ id: String) async {
+        // A notification or the notch may still name a task that is gone.
+        guard !deletedTasks.contains(id) else { return }
         taskProblem = nil
         route = .task(id)
         current = tasks.first { $0.id == id }

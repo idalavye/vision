@@ -295,6 +295,7 @@ struct TaskRow: View {
                 Text(Rel.ago(task.updatedAt)).font(.vMeta).foregroundStyle(P.textSecondary).frame(minWidth: spelled ? 36 : 0, alignment: .trailing)
             }
         }
+        .contextMenu { DeleteTaskButton(task: task) }
     }
 }
 
@@ -614,6 +615,7 @@ struct TaskView: View {
                                 .buttonStyle(.plain)
                                 .menuIndicator(.hidden)
                                 .fixedSize()
+                                TaskMoreMenu(task: task)
                             }
                             WrapLayout(spacing: 8) {
                                 ForEach(task.bindings, id: \.self) { binding in

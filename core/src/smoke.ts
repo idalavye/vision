@@ -218,8 +218,26 @@ const origin = `http://127.0.0.1:${(fake.address() as { port: number }).port}`;
 mkdirSync(join(dataDir, "extensions"));
 writeFileSync(
 	join(dataDir, "extensions", "echo.ts"),
-	`export default function (vision: { id: string; on: Function; registerMethod: Function; registerSource: Function }) {
+	`export default function (vision: any) {
 	let seen = 0;
+	const deleted: unknown[] = [];
+	vision.on("task.deleted", (gone: { id: string }) => { deleted.push({ ...gone, found: vision.tasks.get(gone.id) !== undefined }); });
+	vision.registerMethod("echo.deleted", () => deleted);
+	// Everything an extension can do to a task, asked of one that is not there.
+	vision.registerMethod("echo.poke", ({ id }: { id: string }) => ({
+		canDelete: "delete" in vision.tasks,
+		answers: [
+			vision.tasks.get(id),
+			vision.tasks.setState(id, "waiting"),
+			vision.tasks.bind(id, { kind: "github", ref: "owner/gone", label: "" }),
+			vision.tasks.unbind(id, "github", "owner/gone"),
+			vision.tasks.addEvent(id, { kind: "Late", who: "Echo", text: "Too late." }, { wake: true }),
+			vision.tasks.suggest(id, { kind: "github", ref: "owner/gone", reason: "Late" }),
+			vision.tasks.withdrawSuggestion(id, "github", "owner/gone"),
+			vision.asks.open(id, { key: "late", text: "Too late" }),
+			vision.asks.settle(id, "late"),
+		].filter((answer: unknown) => answer !== undefined).length,
+	}));
 	vision.on("task.event", () => { seen += 1; });
 	vision.registerMethod("echo.seen", () => ({ id: vision.id, seen }));
 	vision.registerSource({ id: "echo", label: "Echo", status: () => ({ on: true, detail: "A test source" }) });
@@ -399,6 +417,158 @@ function checkOldDatabase(): void {
 	const after = store.getTask("T-1");
 	store.close();
 	check("an old database opens, and a task whose reason is unknown stays put", task?.asks.length === 0 && task.waitingBy === null && after?.state === "waiting", after);
+}
+
+/** Deleting a task: everything kept for it goes, and nothing that comes in afterwards brings any of it back. */
+async function checkDelete(): Promise<void> {
+	// A Jira of this check's own, with one issue only the doomed task binds.
+	let status = "In Progress";
+	const issuesAsked: string[] = [];
+	const jira = createServer((request, response) => {
+		const path = (request.url ?? "").split("?")[0] ?? "";
+		const reply = (code: number, body: unknown) => response.writeHead(code, { "Content-Type": "application/json" }).end(JSON.stringify(body));
+		if (path === "/rest/api/2/myself") return void reply(200, { name: "you", key: "you", displayName: "You Yourself" });
+		const asked = /^\/rest\/api\/2\/issue\/([^/]+)(\/comment)?$/.exec(path);
+		if (asked) issuesAsked.push(asked[1] as string);
+		if (asked?.[1] !== "PAY-9000") return void reply(404, {});
+		if (asked[2]) return void reply(200, { comments: [] });
+		reply(200, { key: "PAY-9000", fields: { summary: "Doomed", status: { name: status, statusCategory: { key: "indeterminate" } } } });
+	});
+	await new Promise<void>((resolve) => jira.listen(0, "127.0.0.1", resolve));
+
+	/** A call whose error code is of interest. */
+	const answer = (method: string, params: Record<string, unknown>) =>
+		new Promise<{ result?: unknown; error?: { message: string; code?: number } }>((resolve) => {
+			const id = nextId++;
+			pending.set(id, resolve);
+			child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+		});
+	let told = "";
+	const listen = (chunk: string) => {
+		told += chunk;
+	};
+
+	interface Doomed {
+		id: string;
+		bindings: { kind: string; ref: string }[];
+		flow: { id: number }[];
+		asks: unknown[];
+		suggestions: { id: number }[];
+		unread: number;
+	}
+	/** The rows each table of the database holds for a task. A table this does not know how to count fails it. */
+	const rows = (taskId: string, eventIds: number[]): Record<string, number> => {
+		const db = new DatabaseSync(join(dataDir, "vision.sqlite"), { readOnly: true });
+		const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'meta'").all() as unknown as { name: string }[];
+		const counts: Record<string, number> = {};
+		for (const { name } of tables) {
+			const columns = (db.prepare(`PRAGMA table_info(${name})`).all() as unknown as { name: string }[]).map((column) => column.name);
+			const where = name === "tasks" ? "id = ?" : columns.includes("task_id") ? "task_id = ?" : name === "wakes" ? "event_id IN (SELECT value FROM json_each(?))" : undefined;
+			counts[name] = where ? (db.prepare(`SELECT COUNT(*) AS n FROM ${name} WHERE ${where}`).get(name === "wakes" ? JSON.stringify(eventIds) : taskId) as { n: number }).n : -1;
+		}
+		db.close();
+		return counts;
+	};
+
+	try {
+		const thread = "C0GONE001:1700000000.000100";
+		suggestDemo.requests = [
+			{ iid: 90, title: "Doomed change" },
+			{ iid: 91, title: "PAY-9000 follow-up" },
+			{ iid: 92, title: "PAY-9000 another" },
+		];
+		await call("gitlab.connect", { address: origin, token: "glpat-test" });
+		await call("jira.connect", { address: `http://127.0.0.1:${(jira.address() as { port: number }).port}`, token: "pat-test" });
+		await call("slack.connect", { token: "xoxp-test" });
+
+		const { id } = await call<Doomed>("tasks.create", { title: "Doomed" });
+		for (const [kind, ref] of [["jira", "PAY-9000"], ["gitlab", "demo/shop!90"], ["slack", thread], ["github", "owner/doomed"]]) {
+			await call("tasks.bind", { id, kind, ref });
+		}
+		await call("gitlab.poll");
+		await call("jira.poll");
+		await call("slack.poll");
+		const hooked = await call<{ url: string; token: string }>("webhooks.info");
+		const send = (body: Record<string, unknown>) =>
+			fetch(hooked.url, { method: "POST", headers: { Authorization: `Bearer ${hooked.token}` }, body: JSON.stringify(body) }).then(async (response) => ({
+				status: response.status,
+				body: (await response.json()) as { delivered?: string[] },
+			}));
+		await send({ kind: "github", ref: "owner/doomed", event: "Push", who: "Elif", text: "New commits." });
+		const offered = (await call<Doomed>("tasks.get", { id })).suggestions[0];
+		await call("tasks.dismissSuggestion", { id, suggestion: offered?.id });
+
+		const before = await call<Doomed>("tasks.get", { id });
+		const eventIds = before.flow.map((event) => event.id);
+		const held = rows(id, eventIds);
+		const recent = () => call<{ taskId: string }[]>("events.recent", { limit: 100_000 });
+		const unread = () => call<{ taskId: string }[]>("events.unread");
+		check(
+			"a task to delete has bindings, events, an ask, a suggestion and unread events, and rows in every table",
+			before.bindings.length === 4 && before.flow.length > 1 && before.asks.length > 0 && before.suggestions.length > 0 && before.unread > 0 && (await unread()).some((e) => e.taskId === id) && Object.values(held).every((n) => n > 0),
+			held,
+		);
+
+		const followed = async () => ({
+			gitlab: (await call<{ followed: number }>("gitlab.status")).followed,
+			jira: (await call<{ followed: number }>("jira.status")).followed,
+			slack: (await call<{ followed: number }>("slack.status")).followed,
+		});
+		const followedBefore = await followed();
+
+		// Something new on each, and a read of all three still running when the task goes.
+		(suggestDemo.requests[0] as DemoRequest).state = "merged";
+		status = "In Review";
+		slackDemo.thread.push({ ts: "1700000900.000100", user: "U0SELIN", text: "Still failing here." });
+		child.stdout.on("data", listen);
+		type Read = { problems: string[] };
+		const reading = ["gitlab.poll", "jira.poll", "slack.poll"].map((method) => call<Read>(method));
+		const deleted = await answer("tasks.delete", { id });
+		const during = (await Promise.all(reading)).flatMap((read) => read.problems);
+		child.stdout.off("data", listen);
+
+		check("tasks.delete deletes it and tells the app", JSON.stringify(deleted.result) === JSON.stringify({ id }) && told.includes(JSON.stringify({ jsonrpc: "2.0", method: "tasks.changed", params: { id } })), deleted);
+		check("a read that was under way when it went does not fail on it", !during.some((problem) => /!90|PAY-9000|C0GONE001|No task/.test(problem)), during);
+		const gone = await answer("tasks.get", { id });
+		check("it is gone from tasks.list and tasks.get answers -32004", !(await call<Doomed[]>("tasks.list")).some((task) => task.id === id) && gone.error?.code === -32004, gone.error);
+		check("events.recent and events.unread carry none of its events", !(await recent()).some((e) => e.taskId === id) && !(await unread()).some((e) => e.taskId === id));
+		const left = rows(id, eventIds);
+		check("no row for it is left in any table", Object.values(left).every((n) => n === 0), left);
+
+		const heard = (await call<{ id: string; bindings: { ref: string }[]; found: boolean }[]>("echo.deleted")).find((entry) => entry.id === id);
+		check("extensions hear task.deleted, with what it bound, after it is gone", heard?.found === false && heard.bindings.map((b) => b.ref).includes("owner/doomed"), heard);
+		const poked = await call<{ canDelete: boolean; answers: number }>("echo.poke", { id });
+		check("an extension asking about a task that is gone gets nothing, and has no way to delete one", poked.answers === 0 && !poked.canDelete, poked);
+
+		const late = await send({ kind: "github", ref: "owner/doomed", event: "Push", who: "Elif", text: "More commits." });
+		const direct = await send({ task: id, text: "Straight to it." });
+		check("what arrives for it later goes to nobody", late.status === 200 && late.body.delivered?.length === 0 && direct.status === 404, { late, direct });
+
+		issuesAsked.length = 0;
+		const after = [await call<Read>("gitlab.poll"), await call<Read>("jira.poll"), await call<Read>("slack.poll")].flatMap((read) => read.problems);
+		const followedAfter = await followed();
+		check(
+			"GitLab, Jira and Slack stop following what only it bound",
+			followedAfter.gitlab === followedBefore.gitlab - 1 && followedAfter.jira === followedBefore.jira - 1 && followedAfter.slack === followedBefore.slack - 1 && !issuesAsked.includes("PAY-9000"),
+			{ before: followedBefore, after: followedAfter },
+		);
+		check(
+			"a poll afterwards neither fails on it nor brings it back",
+			!after.some((problem) => /!90|PAY-9000|C0GONE001|No task/.test(problem)) && Object.values(rows(id, eventIds)).every((n) => n === 0) && !(await call<Doomed[]>("tasks.list")).some((task) => task.id === id),
+			after,
+		);
+
+		const next = await call<Doomed>("tasks.create", { title: "After the doomed one" });
+		check("its number is not issued again", Number(next.id.slice(2)) === Number(id.slice(2)) + 1, `${id}, then ${next.id}`);
+		const twice = await answer("tasks.delete", { id });
+		const never = await answer("tasks.delete", { id: "T-999999" });
+		check("deleting an unknown id is refused with -32004", twice.error?.code === -32004 && never.error?.code === -32004 && never.error.message === "No task T-999999", never.error);
+		await call("tasks.delete", { id: next.id });
+		await call("gitlab.disconnect");
+		await call("jira.disconnect");
+	} finally {
+		jira.close();
+	}
 }
 
 interface Offered {
@@ -824,6 +994,7 @@ try {
 	await checkSuggestions();
 	await smokePi({ call, check, dataDir, agentDir: piAgentDir });
 	await smokeJira({ call, check, dataDir });
+	await checkDelete();
 
 	const address = `${origin}/v1`;
 	try {

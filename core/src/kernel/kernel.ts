@@ -170,6 +170,15 @@ export class Kernel {
 			this.changed(task.id);
 			return store.getTask(task.id);
 		});
+		// The engineer's alone: the extension API has no way to delete a task.
+		own("tasks.delete", (p) => {
+			const id = str(p, "id");
+			const bindings = found(store.deleteTask(id), id);
+			this.rpc.notify("tasks.changed", { id });
+			// Not `task.changed`: a listener to that may expect the task to be there.
+			void this.emit("task.deleted", { id, bindings });
+			return { id };
+		});
 		own("tasks.setState", (p) => {
 			const task = found(store.setState(str(p, "id"), oneOf(p, "state", STATES)), str(p, "id"));
 			this.changed(task.id);

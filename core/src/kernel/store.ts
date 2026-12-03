@@ -243,6 +243,18 @@ export class Store {
 		return this.getTask(id);
 	}
 
+	/**
+	 * Removes a task and everything kept for it, and returns what it bound; undefined when there is no such task. Every
+	 * table with a task's rows declares `ON DELETE CASCADE` (`wakes` through `events`), so this one statement is the
+	 * whole removal, and one transaction. A new table keyed by task has to declare it too. `next_task` stays where it is.
+	 */
+	deleteTask(id: string): Binding[] | undefined {
+		const task = this.getTask(id);
+		if (!task) return undefined;
+		this.db.prepare("DELETE FROM tasks WHERE id = ?").run(id);
+		return task.bindings;
+	}
+
 	/** Every task that has this thing bound, for routing an incoming event to its tasks. */
 	tasksBoundTo(kind: BindingKind, ref: string): string[] {
 		const rows = this.db.prepare("SELECT task_id FROM bindings WHERE kind = ? AND ref = ? COLLATE NOCASE").all(kind, ref) as unknown as {
