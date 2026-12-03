@@ -99,6 +99,19 @@ export function hunkAround(diff: string, line: { new?: number | null; old?: numb
 	return rows.slice(Math.max(0, at - 2), at + 2).map(({ n, sign, text }) => ({ n, sign, text }));
 }
 
+/** The file and line a thread is on, from its first note; neither for a comment on the merge request as a whole. */
+function lineOf(note: Note | undefined): { file: string | null; line: number | null } {
+	const position = note?.position;
+	return { file: position?.new_path ?? position?.old_path ?? null, line: position?.new_line ?? position?.old_line ?? null };
+}
+
+/** "session/store.go:83", or "General". */
+function placeOf(note: Note | undefined): string {
+	const { file, line } = lineOf(note);
+	if (!file) return "General";
+	return line ? `${file}:${line}` : file;
+}
+
 const DEFAULT_ADDRESS = "https://gitlab.com";
 const VERDICTS: Record<string, string> = { failed: "Failed", success: "Passed", canceled: "Was cancelled" };
 
@@ -167,6 +180,17 @@ export default function gitlab(vision: VisionAPI): void {
 		});
 	}
 
+	/** All of a merge request's discussions. They come oldest first, so what is new may be on the last page. */
+	async function discussionsOf(conn: Connection, project: string, iid: number): Promise<Discussion[]> {
+		const all: Discussion[] = [];
+		for (let page = 1; page <= 20; page += 1) {
+			const some = await call<Discussion[]>(conn, `${mrPath(project, iid)}/discussions?per_page=100&page=${page}`);
+			all.push(...some);
+			if (some.length < 100) break;
+		}
+		return all;
+	}
+
 	/** Reads every bound merge request once and delivers what is new since the last look. */
 	async function poll(): Promise<{ checked: number; delivered: number; problems: string[] }> {
 		const conn = connection;
@@ -191,33 +215,53 @@ export default function gitlab(vision: VisionAPI): void {
 				if (!parsed) continue;
 				try {
 				const mr = await fetchMergeRequest(conn, parsed.project, parsed.iid);
-				const notes = await call<Note[]>(conn, `${mrPath(parsed.project, parsed.iid)}/notes?sort=desc&order_by=created_at&per_page=50`);
-				const newest = notes.reduce((max, note) => Math.max(max, note.id), 0);
+				// Each note with its discussion, the note that opened it and the one it follows. System notes are not part of
+				// the conversation.
+				const notes = (await discussionsOf(conn, parsed.project, parsed.iid)).flatMap((discussion) => {
+					const said = discussion.notes.filter((note) => !note.system);
+					return discussion.notes.map((note) => ({
+						note,
+						discussion: discussion.id,
+						first: said[0],
+						before: note.system ? undefined : said[said.indexOf(note) - 1],
+					}));
+				});
+				const newest = notes.reduce((max, { note }) => Math.max(max, note.id), 0);
 				const pipeline = mr.head_pipeline?.status ?? "";
 				const key = ref.toLowerCase();
 				const seen = state.seen[key];
 				const target = { kind: "gitlab", ref };
 				const short = `!${mr.iid}`;
+				// Every event says which repository it is from: two of them can both have a !64.
+				const about = { ref, project: parsed.project };
 
 				if (seen) {
-					for (const note of notes.filter((candidate) => candidate.id > seen.note).reverse()) {
+					const fresh = notes.filter(({ note }) => note.id > seen.note).sort((a, b) => a.note.id - b.note.id);
+					for (const { note, discussion, first, before } of fresh) {
 						const mine = note.author.id === conn.user.id;
+						const who = (author: Note["author"]) => (author.id === conn.user.id ? "You" : author.name);
 						if (note.system) {
 							const kind = /approved/i.test(note.body) ? "Approval" : /added \d+ commit/i.test(note.body) ? "Commits" : "Activity";
-							vision.deliver(target, { kind, who: mine ? "You" : note.author.name, text: `${clip(note.body.split("\n")[0] ?? "", 160)} on ${short}.` });
+							vision.deliver(target, { kind, who: mine ? "You" : note.author.name, text: `${clip(note.body.split("\n")[0] ?? "", 160)} on ${short}.`, detail: about });
 						} else {
-							const kind = note.type === "DiffNote" ? "Review comment" : "Comment";
-							vision.deliver(target, { kind, who: mine ? "You" : note.author.name, text: `“${clip(note.body)}”`, note: `On ${short} ${clip(mr.title, 80)}` }, { wake: !mine });
+							const kind = before ? "Reply" : note.type === "DiffNote" ? "Review comment" : "Comment";
+							const detail = {
+								...about,
+								discussion,
+								place: placeOf(first),
+								...(before ? { answers: { who: who(before.author), excerpt: clip(before.body, 160) } } : {}),
+							};
+							vision.deliver(target, { kind, who: who(note.author), text: `“${clip(note.body)}”`, note: `On ${short} ${clip(mr.title, 80)}`, detail }, { wake: !mine });
 						}
 						delivered += 1;
 					}
 					if (pipeline !== seen.pipeline && VERDICTS[pipeline]) {
-						vision.deliver(target, { kind: "Pipeline", who: "Pipeline", text: `${VERDICTS[pipeline]} on ${short}.` }, { wake: pipeline === "failed" });
+						vision.deliver(target, { kind: "Pipeline", who: "Pipeline", text: `${VERDICTS[pipeline]} on ${short}.`, detail: about }, { wake: pipeline === "failed" });
 						delivered += 1;
 					}
 					if (mr.state !== seen.state && (mr.state === "merged" || mr.state === "closed")) {
 						const kind = mr.state === "merged" ? "Merged" : "Closed";
-						vision.deliver(target, { kind, who: mr.merged_by?.name ?? "GitLab", text: `${short} ${clip(mr.title, 120)}` });
+						vision.deliver(target, { kind, who: mr.merged_by?.name ?? "GitLab", text: `${short} ${clip(mr.title, 120)}`, detail: about });
 						delivered += 1;
 					}
 				}
@@ -256,7 +300,7 @@ export default function gitlab(vision: VisionAPI): void {
 		const base = mrPath(project, iid);
 		const [mr, discussions, diffs, approvals] = await Promise.all([
 			fetchMergeRequest(conn, project, iid),
-			call<Discussion[]>(conn, `${base}/discussions?per_page=100`),
+			discussionsOf(conn, project, iid),
 			call<{ new_path: string; old_path: string; diff: string }[]>(conn, `${base}/diffs?per_page=100`).catch(() => []),
 			call<{ approved_by?: { user?: { id?: number } }[] }>(conn, `${base}/approvals`).catch(() => ({ approved_by: [] })),
 		]);
@@ -269,8 +313,7 @@ export default function gitlab(vision: VisionAPI): void {
 				const first = notes[0] as Note;
 				const last = notes[notes.length - 1] as Note;
 				const position = first.position ?? null;
-				const file = position?.new_path ?? position?.old_path ?? null;
-				const line = position?.new_line ?? position?.old_line ?? null;
+				const { file, line } = lineOf(first);
 				const diff = file ? diffs.find((entry) => entry.new_path === file || entry.old_path === file)?.diff : undefined;
 				const resolvable = notes.some((note) => note.resolvable);
 				const resolved = resolvable && notes.filter((note) => note.resolvable).every((note) => note.resolved);

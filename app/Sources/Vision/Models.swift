@@ -34,6 +34,33 @@ struct Binding: Codable, Hashable, Sendable {
     var name: String { isOpaque && !label.isEmpty ? label : ref }
 }
 
+/// What an extension says about an event beyond its words. GitLab puts the merge request's project here, and a comment's thread. Anything the app does
+/// not understand is left out, so one extension's detail never stops a task from loading.
+struct EventDetail: Codable, Hashable, Sendable {
+    /// The note a reply follows.
+    struct Quote: Codable, Hashable, Sendable {
+        var who: String
+        var excerpt: String
+    }
+
+    /// The binding the event came from, its project's full path ("group/project"), and a comment's discussion id.
+    var ref: String?
+    var project: String?
+    var discussion: String?
+    /// "session/store.go:83", or "General".
+    var place: String?
+    var answers: Quote?
+
+    init(from decoder: any Decoder) throws {
+        let values = try? decoder.container(keyedBy: CodingKeys.self)
+        ref = try? values?.decodeIfPresent(String.self, forKey: .ref)
+        project = try? values?.decodeIfPresent(String.self, forKey: .project)
+        discussion = try? values?.decodeIfPresent(String.self, forKey: .discussion)
+        place = try? values?.decodeIfPresent(String.self, forKey: .place)
+        answers = try? values?.decodeIfPresent(Quote.self, forKey: .answers)
+    }
+}
+
 struct FlowEvent: Codable, Identifiable, Hashable, Sendable {
     var id: Int
     var kind: String
@@ -41,6 +68,7 @@ struct FlowEvent: Codable, Identifiable, Hashable, Sendable {
     var who: String
     var text: String
     var note: String?
+    var detail: EventDetail?
     var at: String
     /// Present on the cross-task stream only.
     var taskId: String?

@@ -38,9 +38,10 @@ gets the same API. This page describes the kernel; [extensions.md](extensions.md
 `#payments`, `review PAY-1312`); `label` is a short state shown beside it. A kind is lower-case letters, digits and
 dashes. The kernel does not keep a list of kinds: any extension may use any kind.
 
-**Event.** Something that happened, written into a task's flow: `{ kind, source, who, text, note, at }`. Here `kind` is
-what happened in a word or two (`Reply`, `Pipeline`, `Mention`), and `source` is where it came from: a binding kind,
-`you`, `vision`, or an extension's id. The app picks the glyph from `source`.
+**Event.** Something that happened, written into a task's flow: `{ kind, source, who, text, note, detail, at }`. Here
+`kind` is what happened in a word or two (`Reply`, `Pipeline`, `Mention`), and `source` is where it came from: a binding
+kind, `you`, `vision`, or an extension's id. The app picks the glyph from `source`. `detail` is null, or a JSON object an
+extension defines: the kernel stores it and hands it back without reading it.
 
 **Routing.** An event that arrives for a thing (`gitlab !482`) is written into every task that binds that thing. An
 event may wake a task: a task in `later` or `done` moves back to `waiting`.
@@ -171,5 +172,6 @@ awaited; the others are not.
   list has changed.
 - Extensions load once, at start. There is no reload and no unload.
 - Extensions run inside the core's process with your permissions. There is no sandbox. Install only code you trust.
-- The store has no migrations yet. The schema is created if it is missing and otherwise left as it is.
+- The store has no migrations yet. The schema is created if it is missing and otherwise left as it is, except that a
+  nullable column added since (`events.detail`) is added when the store opens.
 - A session finds its task through bindings of kind `session` and `jira` only.

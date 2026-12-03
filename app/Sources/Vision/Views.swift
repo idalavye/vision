@@ -583,8 +583,7 @@ struct TaskView: View {
                             }
                             WrapLayout(spacing: 8) {
                                 ForEach(task.bindings, id: \.self) { binding in
-                                    // A merge request Vision can read opens its review threads.
-                                    let reviewable = binding.kind == .gitlab && binding.ref.contains("/") && model.toolsConnected.contains("gitlab")
+                                    let reviewable = binding.kind == .gitlab && model.canReview(binding.ref)
                                     Chip {
                                         Glyph(kind: binding.kind.rawValue, size: 14)
                                         if binding.isOpaque {
@@ -614,7 +613,7 @@ struct TaskView: View {
                             let flow = task.flow ?? []
                             VStack(alignment: .leading, spacing: 0) {
                                 ForEach(flow) { event in
-                                    FlowStep(event: event, last: event.id == flow.last?.id).id(event.id)
+                                    FlowStep(task: task.id, event: event, last: event.id == flow.last?.id).id(event.id)
                                 }
                             }
                             .padding(.top, 32)
@@ -650,8 +649,21 @@ struct TaskView: View {
 }
 
 private struct FlowStep: View {
+    @Environment(AppModel.self) private var model
+    let task: String
     let event: FlowEvent
     let last: Bool
+    @State private var hovering = false
+
+    /// A GitLab comment, which says which thread it belongs to.
+    private var thread: (discussion: String, place: String, detail: EventDetail)? {
+        guard event.source == "gitlab", let detail = event.detail, let discussion = detail.discussion, let place = detail.place else { return nil }
+        return (discussion, place, detail)
+    }
+
+    /// The full path of the repository a GitLab event is from.
+    private var project: String? { event.source == "gitlab" ? event.detail?.project : nil }
+
     var body: some View {
         HStack(alignment: .top, spacing: 16) {
             VStack(spacing: 8) {
@@ -659,15 +671,56 @@ private struct FlowStep: View {
                 if !last { Rectangle().fill(P.border).frame(width: 1).frame(maxHeight: .infinity) }
             }
             .frame(width: 18)
-            VStack(alignment: .leading, spacing: 5) {
-                Text("\(event.who) · \(Rel.ago(event.at))").font(.system(size: 12, weight: .medium)).foregroundStyle(P.textSecondary)
-                Text(Rich.text(event.text, size: 15)).font(.system(size: 15)).lineSpacing(5).textSelection(.enabled)
-                if let note = event.note { Text(Rich.text(note, size: 12)).font(.vMeta).foregroundStyle(P.textSecondary) }
-            }
-            .padding(.bottom, last ? 0 : 26)
+            content.padding(.bottom, last ? 0 : 26)
         }
         .fixedSize(horizontal: false, vertical: true)
         .transition(.opacity.combined(with: .offset(y: 6)))
+    }
+
+    @ViewBuilder private var content: some View {
+        if let thread, let ref = thread.detail.ref, model.canReview(ref) {
+            // The whole comment is the button; its text can be selected on the screen it opens.
+            Button {
+                Task { await model.openReview(task: task, ref: ref, discussion: thread.discussion) }
+            } label: {
+                words
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(hovering ? P.primaryLight : .clear, in: RoundedRectangle(cornerRadius: P.Radius.md).inset(by: -8))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering = $0 }
+            .help(project.map { "Open this thread in \($0)" } ?? "Open this thread")
+        } else {
+            words.textSelection(.enabled)
+        }
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text([event.who, thread == nil ? nil : event.kind, Rel.ago(event.at)].compactMap { $0 }.joined(separator: " · "))
+                .font(.system(size: 12, weight: .medium)).foregroundStyle(P.textSecondary)
+            if let answers = thread?.detail.answers {
+                HStack(spacing: 8) {
+                    RoundedRectangle(cornerRadius: 1).fill(P.border).frame(width: 2)
+                    Text("\(Text(answers.who).fontWeight(.semibold)): \(answers.excerpt)")
+                        .font(.vMeta).foregroundStyle(P.textSecondary).lineLimit(2)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("In reply to \(answers.who): \(answers.excerpt)")
+            }
+            Text(Rich.text(event.text, size: 15)).font(.system(size: 15)).lineSpacing(5)
+            if let thread { Text(thread.place).font(.vMono).foregroundStyle(P.textSecondary).lineLimit(1).truncationMode(.head) }
+            if let project {
+                // The project's own name in the line; the group path on hover.
+                let name = project.split(separator: "/").last.map(String.init) ?? project
+                let rest = event.note.map { AttributedString(" · ") + Rich.text($0, size: 12) } ?? AttributedString()
+                Text("\(Text(name).fontWeight(.semibold))\(Text(rest))").font(.vMeta).foregroundStyle(P.textSecondary).help(project)
+            } else if let note = event.note {
+                Text(Rich.text(note, size: 12)).font(.vMeta).foregroundStyle(P.textSecondary)
+            }
+        }
     }
 }
 

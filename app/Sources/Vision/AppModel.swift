@@ -317,9 +317,13 @@ final class AppModel {
 
     // MARK: - Review
 
-    func openReview(task: String, ref: String) async {
+    /// A merge request Vision can read: its ref names the project, and GitLab is connected.
+    func canReview(_ ref: String) -> Bool { ref.contains("/") && toolsConnected.contains("gitlab") }
+
+    /// `discussion` selects that thread; without one, the first that needs a reply.
+    func openReview(task: String, ref: String, discussion: String? = nil) async {
         review = nil
-        reviewThread = nil
+        reviewThread = discussion
         reviewProblem = nil
         route = .review(task, ref)
         await reloadReview()
