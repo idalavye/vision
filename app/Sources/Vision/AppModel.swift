@@ -58,6 +58,15 @@ final class AppModel {
         }
     }
 
+    /// Light, dark, or whatever macOS is set to.
+    var appearance = Appearance.system {
+        didSet {
+            guard appearance != oldValue else { return }
+            Settings.set(appearance.rawValue, for: "appearance")
+            appearance.apply()
+        }
+    }
+
     /// The task rail folded down to a strip.
     var railCollapsed = false {
         didSet { if railCollapsed != oldValue { Settings.setFlag(railCollapsed, for: "rail.collapsed") } }
@@ -95,6 +104,7 @@ final class AppModel {
         onboarded = Settings.flag("onboarded")
         notchEnabled = Settings.flag("notch.enabled", default: true)
         railCollapsed = Settings.flag("rail.collapsed")
+        appearance = Appearance.saved
         activeProvider = Settings.string("ai.active")
         keyed = Set(AIProvider.all.filter { Settings.string("ai.providers.\($0.id).keyTail") != nil }.map(\.id))
         guard let node = CoreLocator.node() else {

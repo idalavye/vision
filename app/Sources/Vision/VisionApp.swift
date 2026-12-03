@@ -24,6 +24,11 @@ struct VisionApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var notch: NotchPanel?
 
+    /// Before any window shows, so none is drawn in the wrong appearance first.
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        Appearance.saved.apply()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let folder = Snapshotter.iconFolder {
             Snapshotter.writeIcon(to: folder)

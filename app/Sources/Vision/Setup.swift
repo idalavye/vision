@@ -731,6 +731,41 @@ private struct SwitchRow: View {
     }
 }
 
+private struct AppearanceRow: View {
+    @SwiftUI.Binding var selection: Appearance
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Appearance").font(.system(size: 13, weight: .medium))
+                Text("System follows macOS. The notch stays black.").font(.vMeta).foregroundStyle(P.textSecondary)
+            }
+            Spacer()
+            HStack(spacing: 2) {
+                ForEach(Appearance.allCases, id: \.self) { choice in
+                    let selected = selection == choice
+                    Button { selection = choice } label: {
+                        Text(choice.title)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(selected ? P.primary : P.textSecondary)
+                            .padding(.horizontal, 12)
+                            .frame(height: 24)
+                            .background(selected ? P.primaryLight : .clear, in: RoundedRectangle(cornerRadius: P.Radius.xs))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            .padding(3)
+            .background(P.bgSecondary, in: RoundedRectangle(cornerRadius: P.Radius.sm))
+            .overlay(RoundedRectangle(cornerRadius: P.Radius.sm).strokeBorder(P.border))
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Appearance")
+        }
+        .padding(.vertical, 8)
+    }
+}
+
 struct SetupView: View {
     @Environment(AppModel.self) private var model
     @State private var form = ConnectionForm()
@@ -768,7 +803,11 @@ struct SetupView: View {
                     }
                 }
                 SettingsBlock(title: "General") {
-                    SwitchRow(title: "Open Vision at login", hint: "Needs a packaged build; not available in this one.", isOn: .constant(false), enabled: false)
+                    VStack(spacing: 0) {
+                        AppearanceRow(selection: $model.appearance)
+                        Rectangle().fill(P.border).frame(height: 1)
+                        SwitchRow(title: "Open Vision at login", hint: "Needs a packaged build; not available in this one.", isOn: .constant(false), enabled: false)
+                    }
                     Button("Run setup again") { model.runSetupAgain() }.buttonStyle(QuietButtonStyle()).padding(.leading, -8)
                     Text(Self.versionLine).font(.vMeta).foregroundStyle(P.textSecondary).textSelection(.enabled).padding(.top, 6)
                 }

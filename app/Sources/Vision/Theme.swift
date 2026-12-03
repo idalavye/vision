@@ -41,6 +41,25 @@ enum P {
     }
 }
 
+/// Which of the two palettes Vision draws in. `system` follows macOS.
+enum Appearance: String, CaseIterable {
+    case system, light, dark
+
+    var title: String { rawValue.capitalized }
+
+    @MainActor static var saved: Appearance { Settings.string("appearance").flatMap(Appearance.init) ?? .system }
+
+    /// Set on the app rather than on a window, so every window, panel and menu inherits it, including ones opened
+    /// later. Nil hands the choice back to macOS, and keeps following it as it changes.
+    @MainActor func apply() {
+        NSApp.appearance = switch self {
+        case .system: nil
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
+        }
+    }
+}
+
 extension Font {
     static let vMono = Font.system(size: 11, weight: .semibold, design: .monospaced)
     static let vMeta = Font.system(size: 12)
