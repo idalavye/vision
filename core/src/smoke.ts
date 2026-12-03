@@ -237,6 +237,9 @@ async function checkAsks(mergeRequest: string, thread: string, channel: string):
 		await call("gitlab.poll");
 	};
 
+	// The checks before this one left other people's threads open and the merge request merged: start from a quiet one.
+	gitlabDemo.discussions = gitlabDemo.discussions.filter((discussion) => !["d3", "d4", "d5"].includes(discussion.id));
+	gitlabDemo.state = "opened";
 	gitlabDemo.pipeline = "running";
 	const { id } = await call<Asked>("tasks.create", { title: "Asks" });
 	await call("tasks.bind", { id, kind: "gitlab", ref: mergeRequest });
@@ -337,7 +340,7 @@ async function checkAsks(mergeRequest: string, thread: string, channel: string):
 
 /** A database from before asks existed opens, keeps its tasks and gains the tables. */
 function checkOldDatabase(): void {
-	const file = join(dataDir, "old.sqlite");
+	const file = join(dataDir, "old-asks.sqlite");
 	const old = new DatabaseSync(file);
 	old.exec(`
 		CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
