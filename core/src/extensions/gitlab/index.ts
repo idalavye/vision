@@ -232,6 +232,8 @@ export default function gitlab(vision: VisionAPI): void {
 				const seen = state.seen[key];
 				const target = { kind: "gitlab", ref };
 				const short = `!${mr.iid}`;
+				// Every event says which repository it is from: two of them can both have a !64.
+				const about = { ref, project: parsed.project };
 
 				if (seen) {
 					const fresh = notes.filter(({ note }) => note.id > seen.note).sort((a, b) => a.note.id - b.note.id);
@@ -240,11 +242,11 @@ export default function gitlab(vision: VisionAPI): void {
 						const who = (author: Note["author"]) => (author.id === conn.user.id ? "You" : author.name);
 						if (note.system) {
 							const kind = /approved/i.test(note.body) ? "Approval" : /added \d+ commit/i.test(note.body) ? "Commits" : "Activity";
-							vision.deliver(target, { kind, who: mine ? "You" : note.author.name, text: `${clip(note.body.split("\n")[0] ?? "", 160)} on ${short}.` });
+							vision.deliver(target, { kind, who: mine ? "You" : note.author.name, text: `${clip(note.body.split("\n")[0] ?? "", 160)} on ${short}.`, detail: about });
 						} else {
 							const kind = before ? "Reply" : note.type === "DiffNote" ? "Review comment" : "Comment";
 							const detail = {
-								ref,
+								...about,
 								discussion,
 								place: placeOf(first),
 								...(before ? { answers: { who: who(before.author), excerpt: clip(before.body, 160) } } : {}),
@@ -254,12 +256,12 @@ export default function gitlab(vision: VisionAPI): void {
 						delivered += 1;
 					}
 					if (pipeline !== seen.pipeline && VERDICTS[pipeline]) {
-						vision.deliver(target, { kind: "Pipeline", who: "Pipeline", text: `${VERDICTS[pipeline]} on ${short}.` }, { wake: pipeline === "failed" });
+						vision.deliver(target, { kind: "Pipeline", who: "Pipeline", text: `${VERDICTS[pipeline]} on ${short}.`, detail: about }, { wake: pipeline === "failed" });
 						delivered += 1;
 					}
 					if (mr.state !== seen.state && (mr.state === "merged" || mr.state === "closed")) {
 						const kind = mr.state === "merged" ? "Merged" : "Closed";
-						vision.deliver(target, { kind, who: mr.merged_by?.name ?? "GitLab", text: `${short} ${clip(mr.title, 120)}` });
+						vision.deliver(target, { kind, who: mr.merged_by?.name ?? "GitLab", text: `${short} ${clip(mr.title, 120)}`, detail: about });
 						delivered += 1;
 					}
 				}

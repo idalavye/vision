@@ -661,6 +661,9 @@ private struct FlowStep: View {
         return (discussion, place, detail)
     }
 
+    /// The full path of the repository a GitLab event is from.
+    private var project: String? { event.source == "gitlab" ? event.detail?.project : nil }
+
     var body: some View {
         HStack(alignment: .top, spacing: 16) {
             VStack(spacing: 8) {
@@ -687,7 +690,7 @@ private struct FlowStep: View {
             }
             .buttonStyle(.plain)
             .onHover { hovering = $0 }
-            .help("Open this thread")
+            .help(project.map { "Open this thread in \($0)" } ?? "Open this thread")
         } else {
             words.textSelection(.enabled)
         }
@@ -709,7 +712,14 @@ private struct FlowStep: View {
             }
             Text(Rich.text(event.text, size: 15)).font(.system(size: 15)).lineSpacing(5)
             if let thread { Text(thread.place).font(.vMono).foregroundStyle(P.textSecondary).lineLimit(1).truncationMode(.head) }
-            if let note = event.note { Text(Rich.text(note, size: 12)).font(.vMeta).foregroundStyle(P.textSecondary) }
+            if let project {
+                // The project's own name in the line; the group path on hover.
+                let name = project.split(separator: "/").last.map(String.init) ?? project
+                let rest = event.note.map { AttributedString(" · ") + Rich.text($0, size: 12) } ?? AttributedString()
+                Text("\(Text(name).fontWeight(.semibold))\(Text(rest))").font(.vMeta).foregroundStyle(P.textSecondary).help(project)
+            } else if let note = event.note {
+                Text(Rich.text(note, size: 12)).font(.vMeta).foregroundStyle(P.textSecondary)
+            }
         }
     }
 }

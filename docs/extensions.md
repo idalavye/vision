@@ -86,16 +86,17 @@ An event is `{ kind, who, text, note?, detail?, source?, at? }`. `source` defaul
 to the extension's id for `tasks.addEvent`. `at` is ISO 8601 and defaults to now. `detail` is a JSON object of your own
 for facts that do not belong in the words. The kernel stores it and returns it with the event; never put a token in it.
 
-The app reads one shape of it, from `gitlab`'s comment events:
+The app reads one shape of it, from `gitlab`'s events. All of them carry `ref` and `project`; the rest is on comments:
 
 | Field | Meaning |
 |---|---|
 | `ref` | The merge request's binding ref. |
+| `project` | The repository's full path, `group/subgroup/name`. The flow shows the name, and the path on hover. |
 | `discussion` | The id of the discussion the note is in. |
 | `place` | `path/file.ts:83`, or `General`. |
 | `answers` | `{ who, excerpt }` of the note before it. Absent on the first note of a discussion. |
 
-With these the task's flow shows what a reply answers, and a click opens that thread.
+With these the task's flow shows the repository, what a reply answers, and a click opens that thread.
 
 ### `vision.on(event, handler)`
 

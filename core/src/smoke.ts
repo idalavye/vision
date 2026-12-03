@@ -30,6 +30,7 @@ const thread: DemoNote[] = [
 ];
 const gitlabDemo = {
 	pipeline: "running",
+	state: "opened",
 	approved: false,
 	thread,
 	discussions: [
@@ -58,7 +59,7 @@ const fake = createServer((request, response) => {
 		const path = (request.url ?? "").slice("/api/v4".length).split("?")[0];
 		if (path === "/user") return void reply(200, { id: 7, username: "you", name: "You Yourself" });
 		if (path === "/projects/demo%2Fpayments/merge_requests/7") {
-			return void reply(200, { iid: 7, title: "Add retry to webhook dispatcher", state: "opened", head_pipeline: { status: gitlabDemo.pipeline } });
+			return void reply(200, { iid: 7, title: "Add retry to webhook dispatcher", state: gitlabDemo.state, head_pipeline: { status: gitlabDemo.pipeline } });
 		}
 		if (path === "/projects/demo%2Fpayments/merge_requests/7/diffs") {
 			return void reply(200, [{ old_path: "store.go", new_path: "store.go", diff: "@@ -81,4 +81,4 @@\n func Put() error {\n-\treturn set(30)\n+\treturn set(cfg.TTL)\n }\n" }]);
@@ -327,7 +328,7 @@ try {
 	// What a comment's event says about its thread.
 	interface Flow {
 		state: string;
-		flow: { kind: string; who: string; text: string; note: string | null; detail: { ref: string; discussion: string; place: string; answers?: { who: string; excerpt: string } } | null }[];
+		flow: { kind: string; who: string; text: string; note: string | null; detail: { ref: string; project: string; discussion: string; place: string; answers?: { who: string; excerpt: string } } | null }[];
 	}
 	const mineSent = (await call<Flow>("tasks.get", { id: demo.id })).flow.find((e) => e.text === "“Looks good, resolving.”");
 	check("your sent reply is a Reply to the note before it", mineSent?.kind === "Reply" && mineSent.who === "You" && mineSent.detail?.answers?.who === "Elif", mineSent?.detail);
@@ -350,7 +351,17 @@ try {
 	gitlabDemo.thread.push({ id: 240, body: "Fixed the nit.", system: false, type: "DiffNote", author: you });
 	const own = await call<{ delivered: number }>("gitlab.poll");
 	check("your own reply does not wake the task", own.delivered === 1 && (await call<Flow>("tasks.get", { id: demo.id })).state === "later");
-	check("an event without detail says so", heardLab.flow.some((e) => e.kind === "Pipeline" && e.detail === null));
+	check("an event without detail says so", heardLab.flow.some((e) => e.kind === "Created" && e.detail === null));
+	gitlabDemo.discussions.push({ id: "d5", individual_note: true, notes: [{ id: 250, body: "approved this merge request", system: true, author: elif }] });
+	gitlabDemo.state = "merged";
+	await call("gitlab.poll");
+	const fromLab = (await call<Flow>("tasks.get", { id: demo.id })).flow.filter((e) => e.kind !== "Created");
+	const kinds = [...new Set(fromLab.map((e) => e.kind))];
+	check(
+		"every GitLab event's detail carries the project path",
+		["Review comment", "Reply", "Comment", "Pipeline", "Approval", "Merged"].every((kind) => kinds.includes(kind)) && fromLab.every((e) => e.detail?.project === "demo/payments" && e.detail.ref === mr.ref),
+		kinds.join(", "),
+	);
 
 	// A database from before events had a detail column.
 	const oldFile = join(dataDir, "old.sqlite");
