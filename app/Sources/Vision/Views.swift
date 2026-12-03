@@ -83,6 +83,7 @@ private struct TitleBar: View {
                 .padding(.horizontal, 330)
             if model.onboarded {
                 HStack(spacing: 2) {
+                    HistoryButtons().buttonStyle(NavButtonStyle())
                     HomeButton()
                     Spacer()
                     NewTaskButton().buttonStyle(NavButtonStyle())
@@ -596,7 +597,7 @@ struct TaskView: View {
     var body: some View {
         if let task = model.current {
             VStack(spacing: 0) {
-                FollowingBottom(newest: task.flow?.last.map { Newest(id: $0.id, mine: $0.source == "you") }, showing: model.eventToShow(in: task), fromTop: task.asks?.isEmpty == false && model.eventToShow == nil, holding: picker != nil, shown: { model.eventToShow = nil }) {
+                FollowingBottom(newest: task.flow?.last.map { Newest(id: $0.id, mine: $0.source == "you") }, showing: model.eventToShow(in: task), fromTop: task.asks?.isEmpty == false && model.eventToShow == nil, holding: picker != nil, shown: { model.eventToShow = nil }, resume: model.resume.flatMap { $0.task == task.id ? $0.place : nil }, moved: { model.scrollPlaces[task.id] = $0 }) {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 0) {
                             HStack(spacing: 12) {

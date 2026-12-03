@@ -25,10 +25,18 @@ final class AppModel {
     var route: Route = .home {
         // Coming back to a task by any way in, with news on it: read its flow again, which marks it seen.
         didSet {
+            if route != oldValue, !retracing { remember(leaving: oldValue) }
             if case .task(let id) = route, route != oldValue, (tasks.first { $0.id == id }?.unreadCount ?? 0) > 0 { Task { await refresh() } }
         }
     }
     var tasks: [VTask] = []
+    /// The screens behind and ahead of this one.
+    var history = History()
+    /// True while a step back or forward is changing the screen, which must not be remembered as a new way on.
+    @ObservationIgnored var retracing = false
+    /// How far down each task on screen is scrolled, and the place a step back is putting one back to.
+    @ObservationIgnored var scrollPlaces: [String: ScrollPlace] = [:]
+    @ObservationIgnored var resume: (task: String, place: ScrollPlace)?
     /// Tasks deleted in this run, so nothing already on its way brings one back to a screen.
     @ObservationIgnored var deletedTasks: Set<String> = []
     var sessions: [AgentSession] = []
@@ -501,6 +509,8 @@ final class AppModel {
             onboarded = true
             route = .home
         }
+        // The first run is not somewhere to go back to.
+        history = History()
     }
 
     func runSetupAgain() {

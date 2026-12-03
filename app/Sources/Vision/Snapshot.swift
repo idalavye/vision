@@ -205,6 +205,7 @@ enum Snapshotter {
             }
         }
         await homeMark(to: folder, model: model)
+        await history(to: folder, model: model)
         // Last, because it writes into tasks the pictures above show as they were seeded.
         await unread(to: folder, model: model)
         await delete(to: folder, model: model)
@@ -243,6 +244,100 @@ enum Snapshotter {
             print("home: \(handled && model.route == .home ? "ok" : "FAIL") ⇧⌘H goes home from a chat")
         }
         model.route = .home
+    }
+
+    /// Back and forward: nothing to do on a fresh Home, then one step to take back. And checks that the steps, their
+    /// shortcuts and the place a task was left at behave.
+    private static func history(to folder: URL, model: AppModel) async {
+        func check(_ passed: Bool, _ what: String) { print("history: \(passed ? "ok" : "FAIL") \(what)") }
+        guard let task = model.tasks.first(where: { $0.id == "T-6" }) else { return }
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let suffix = appearance == .aqua ? "light" : "dark"
+            model.route = .home
+            model.history = History()
+            // Short, so that the task's flow has somewhere to scroll.
+            let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 560), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            window.appearance = NSAppearance(named: appearance)
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            let host = NSHostingView(rootView: RootView().environment(model))
+            window.contentView = host
+            window.setContentSize(CGSize(width: 1200, height: 560))
+            func settle() async { try? await Task.sleep(for: .milliseconds(700)) }
+            await settle()
+            write(host.superview ?? host, to: folder.appendingPathComponent("history-fresh-\(suffix).png"))
+            await model.open(task.id)
+            await settle()
+            write(host.superview ?? host, to: folder.appendingPathComponent("history-back-\(suffix).png"))
+            guard appearance == .aqua else { continue }
+
+            /// The task's flow: the scroll view furthest to the left.
+            func flow(_ view: NSView) -> [NSScrollView] { (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(flow) }
+            func list() -> NSScrollView? {
+                flow(host).filter { ($0.documentView?.frame.height ?? 0) > $0.contentView.bounds.height }
+                    .min { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }
+            }
+            func press(_ key: String, _ code: UInt16) -> Bool {
+                guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code) else { return false }
+                return window.performKeyEquivalent(with: event)
+            }
+
+            if let scroll = list() {
+                scroll.contentView.scroll(to: CGPoint(x: 0, y: 90))
+                scroll.reflectScrolledClipView(scroll.contentView)
+                await settle()
+                let left = scroll.contentView.bounds.minY
+                model.route = .tasks
+                await settle()
+                let handled = press("[", 33)
+                await settle()
+                check(handled && model.route == .task(task.id), "⌘[ goes back to the task")
+                let found = list()?.contentView.bounds.minY ?? -1
+                check(abs(found - left) < 2, "the task is where it was left (\(Int(left)), now \(Int(found)))")
+                let onward = press("]", 30)
+                await settle()
+                check(onward && model.route == .tasks && model.history.forward.isEmpty, "⌘] goes forward again")
+
+                // By way of another task, so that the flow has to be read again before the place exists.
+                model.goBack()
+                await settle()
+                if let other = model.tasks.first(where: { $0.id != task.id }) { await model.open(other.id) }
+                await settle()
+                model.goBack()
+                await settle()
+                let again = list()?.contentView.bounds.minY ?? -1
+                check(model.route == .task(task.id) && abs(again - left) < 2, "the place survives a visit to another task (\(Int(left)), now \(Int(again)))")
+            } else {
+                check(false, "found the task's flow to scroll")
+            }
+
+            model.route = .home
+            model.history = History()
+            model.route = .tasks
+            model.route = .tasks
+            await model.open(task.id)
+            model.route = .setup
+            check(model.history.back.map(\.route) == [.home, .tasks, .task(task.id)], "each change of screen is remembered once")
+            model.goBack()
+            model.goBack()
+            check(model.route == .tasks && model.history.forward.map(\.route) == [.setup, .task(task.id)], "back steps through them and keeps the way forward")
+            model.route = .watching
+            check(model.history.forward.isEmpty, "going somewhere new drops the way forward")
+            // As deleting does, without deleting anything the other pictures need.
+            model.history = History()
+            model.route = .home
+            await model.open(task.id)
+            model.route = .home
+            model.route = .tasks
+            model.deletedTasks.insert(task.id)
+            model.forgetVisits()
+            model.goBack()
+            let once = model.route
+            check(once == .home && model.history.back.map(\.route) == [.watching], "a deleted task is stepped over, without stopping twice on one screen")
+            model.deletedTasks.remove(task.id)
+        }
+        model.route = .home
+        model.history = History()
     }
 
     /// News on a few tasks (open, quiet and done ones), and the notification settings, which sit below the fold.
