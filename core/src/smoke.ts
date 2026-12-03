@@ -212,6 +212,144 @@ function check(label: string, ok: boolean, detail: unknown = ""): void {
 	if (!ok) process.exitCode = 1;
 }
 
+interface Asked {
+	id: string;
+	state: string;
+	waitingBy: string | null;
+	asks: { id: number; key: string; text: string; source: string; detail: { ref?: string; discussion?: string; excerpt?: string } | null; openedAt: string }[];
+}
+
+/** Asks: what a task waits on you for, against the same stand-ins. */
+async function checkAsks(mergeRequest: string, thread: string, channel: string): Promise<void> {
+	const get = (id: string) => call<Asked>("tasks.get", { id });
+	const note = (id: number, author: { id: number; name: string }, body: string) =>
+		gitlabDemo.thread.push({ id, body, system: false, type: "DiffNote", resolvable: true, resolved: false, author, created_at: `2026-12-02T11:0${id - 40}:00Z` });
+	const elif = { id: 9, name: "Elif" };
+	const me = { id: 7, name: "You Yourself" };
+	const pipeline = async (status: string) => {
+		gitlabDemo.pipeline = status;
+		await call("gitlab.poll");
+	};
+
+	gitlabDemo.pipeline = "running";
+	const { id } = await call<Asked>("tasks.create", { title: "Asks" });
+	await call("tasks.bind", { id, kind: "gitlab", ref: mergeRequest });
+	await call("gitlab.poll");
+	check("a thread you spoke in last asks nothing", (await get(id)).asks.length === 0 && (await get(id)).state === "later");
+
+	note(41, elif, "Can the default be shorter?");
+	await call("gitlab.poll");
+	const asked = await get(id);
+	const first = asked.asks[0];
+	check(
+		"someone else's comment opens an ask and wakes the task",
+		asked.state === "waiting" && asked.waitingBy === "asks" && asked.asks.length === 1 && first?.text === "Reply to Elif on `store.go:82`" && first.detail?.discussion === "d1" && first.detail.excerpt === "Can the default be shorter?" && first.openedAt === "2026-12-02T11:01:00.000Z",
+		asked.asks,
+	);
+	await call("gitlab.poll");
+	check("polling again does not repeat an ask", (await get(id)).asks.map((a) => a.id).join() === String(first?.id));
+
+	note(42, me, "Yes, done.");
+	await call("gitlab.poll");
+	const replied = await get(id);
+	check("your reply settles it and the task can wait again", replied.asks.length === 0 && replied.state === "later", replied.state);
+
+	await call("tasks.setState", { id, state: "waiting" });
+	note(43, elif, "One more thing.");
+	await call("gitlab.poll");
+	note(44, me, "Fixed.");
+	await call("gitlab.poll");
+	const kept = await get(id);
+	check("a task you moved to waiting stays when its asks settle", kept.asks.length === 0 && kept.state === "waiting" && kept.waitingBy === "you", kept);
+	await call("tasks.setState", { id, state: "later" });
+
+	await pipeline("failed");
+	const failed = await get(id);
+	check("a failed pipeline asks", failed.state === "waiting" && failed.asks.length === 1 && failed.asks[0]?.text === "Pipeline failed on !7" && failed.asks[0].detail?.ref === mergeRequest, failed.asks);
+	await pipeline("success");
+	const passed = await get(id);
+	check("and a passing one settles it", passed.asks.length === 0 && passed.state === "later", passed.state);
+
+	await pipeline("failed");
+	const again = (await get(id)).asks[0];
+	await call("tasks.settleAsk", { id, ask: again?.id });
+	await call("gitlab.poll");
+	const dismissed = await get(id);
+	check("settling by hand works, and polling does not bring it back", again !== undefined && dismissed.asks.length === 0 && dismissed.state === "later", dismissed.asks);
+
+	note(45, elif, "And this?");
+	await call("gitlab.poll");
+	await call("tasks.settleAsk", { id, ask: (await get(id)).asks[0]?.id });
+	note(46, elif, "Ping.");
+	await call("gitlab.poll");
+	check("a newer note asks again after you dismissed the thread", (await get(id)).asks[0]?.detail?.excerpt === "Ping.");
+
+	await call("tasks.setState", { id, state: "done" });
+	await call("gitlab.poll");
+	const finished = await get(id);
+	check("a finished task asks nothing and stays finished", finished.asks.length === 0 && finished.state === "done", finished);
+
+	await call("tasks.setState", { id, state: "later" });
+	note(47, elif, "Reopening this.");
+	await call("gitlab.poll");
+	await call("tasks.unbind", { id, kind: "gitlab", ref: mergeRequest });
+	const unbound = await get(id);
+	check("unbinding settles what was asked about it", unbound.asks.length === 0 && unbound.state === "later", unbound);
+
+	// Slack: the followed thread and channel from the checks above, now on a task of their own.
+	const talk = (await call<Asked>("tasks.create", { title: "Asks in Slack T-99" })).id;
+	await call("tasks.bind", { id: talk, kind: "slack", ref: thread });
+	await call("tasks.bind", { id: talk, kind: "slack", ref: channel });
+	slackDemo.thread.push({ ts: "1700000002.000300", user: "U0SELIN", text: "Still timing out." });
+	await call("slack.poll");
+	await call("slack.poll");
+	const heard = await get(talk);
+	check("a followed thread asks for an answer, once", heard.state === "waiting" && heard.asks.length === 1 && heard.asks[0]?.text === "Answer Selin in #payments-eng", heard.asks);
+	slackDemo.thread.push({ ts: "1700000003.000400", user: "U0SELF", text: "Looking now." });
+	await call("slack.poll");
+	check("posting in the thread settles it", (await get(talk)).asks.length === 0 && (await get(talk)).state === "later");
+
+	slackDemo.channel.push({ ts: (Date.now() / 1000 + 20).toFixed(6), user: "U0SELIN", text: `Is ${talk} on this?` });
+	await call("slack.poll");
+	const matched = await get(talk);
+	check("a related channel message asks", matched.asks.length === 1 && matched.asks[0]?.text === "Read Selin’s message in #incidents", matched.asks);
+	await call("tasks.settleAsk", { id: talk, ask: matched.asks[0]?.id });
+	check("and is settled by hand", (await get(talk)).asks.length === 0 && (await get(talk)).state === "later");
+
+	// Extensions that open no asks: `wake` still works, as a "Look at" ask.
+	await call("tasks.addEvent", { id: talk, kind: "Reply", source: "github", who: "Elif", text: "Merged.", wake: true });
+	const generic = await get(talk);
+	check("a woken event with no ask becomes one to look at", generic.state === "waiting" && generic.asks[0]?.text === "Look at: Reply: Merged." && generic.asks[0].source === "github", generic.asks);
+	await call("tasks.settleAsk", { id: talk, ask: generic.asks[0]?.id });
+	check("settling it lets the task wait", (await get(talk)).state === "later");
+	const unknown = await call("tasks.settleAsk", { id: talk, ask: 999999 }).then(
+		() => "resolved",
+		(error: Error) => error.message,
+	);
+	check("an unknown ask is an error", unknown === `No ask 999999 on ${talk}`, unknown);
+}
+
+/** A database from before asks existed opens, keeps its tasks and gains the tables. */
+function checkOldDatabase(): void {
+	const file = join(dataDir, "old.sqlite");
+	const old = new DatabaseSync(file);
+	old.exec(`
+		CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+		CREATE TABLE tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('waiting', 'later', 'done')), last TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+		CREATE TABLE bindings (task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, kind TEXT NOT NULL, ref TEXT NOT NULL, label TEXT NOT NULL DEFAULT '', PRIMARY KEY (task_id, kind, ref));
+		CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, kind TEXT NOT NULL, source TEXT NOT NULL, who TEXT NOT NULL, text TEXT NOT NULL, note TEXT, at TEXT NOT NULL);
+		INSERT INTO tasks VALUES ('T-1', 'From before', 'waiting', '', '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z');
+	`);
+	old.close();
+	const store = new Store(file);
+	const task = store.getTask("T-1");
+	store.asks.open("T-1", "test", { key: "k", text: "Do it", source: "test" });
+	store.asks.settle("T-1", "test", "k", "extension");
+	const after = store.getTask("T-1");
+	store.close();
+	check("an old database opens, and a task whose reason is unknown stays put", task?.asks.length === 0 && task.waitingBy === null && after?.state === "waiting", after);
+}
+
 interface T {
 	id: string;
 	state: string;
@@ -401,6 +539,9 @@ try {
 	const related = afterSlack.flow.find((e) => e.note === "Matched to this task: mentions !7.");
 	check("the thread's reply arrives, with the mention readable", heard.delivered === 2 && inThread?.who === "Selin · #payments-eng" && inThread.text.includes("@you"), inThread?.text);
 	check("the channel delivers only the related message", related?.who === "Selin · #incidents" && !afterSlack.flow.some((e) => e.text.includes("lunch")), related?.text);
+
+	await checkAsks(mr.ref, thread.ref, channel.ref);
+	checkOldDatabase();
 
 	const address = `${origin}/v1`;
 	try {

@@ -267,7 +267,14 @@ struct TaskRow: View {
                 IDChip(text: task.id).frame(minWidth: 38)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(task.title).font(.vRowTitle).lineLimit(1)
-                    if !task.last.isEmpty {
+                    // A waiting task says what for; the rest say what happened last.
+                    if task.state == .waiting, let asks = task.asks, let first = asks.first {
+                        HStack(spacing: 6) {
+                            Text(first.plain).lineLimit(1)
+                            if asks.count > 1 { Text("+\(asks.count - 1)").fontWeight(.semibold).fixedSize() }
+                        }
+                        .font(.vMeta).foregroundStyle(P.textSecondary)
+                    } else if !task.last.isEmpty {
                         Text(task.last).font(.vMeta).foregroundStyle(P.textSecondary).lineLimit(1)
                     }
                 }
@@ -610,6 +617,7 @@ struct TaskView: View {
                             if let picker {
                                 BindPicker(task: task, picking: picker) { self.picker = nil }.padding(.top, 12)
                             }
+                            AskList(task: task)
                             let flow = task.flow ?? []
                             VStack(alignment: .leading, spacing: 0) {
                                 ForEach(flow) { event in
@@ -624,7 +632,9 @@ struct TaskView: View {
                         .padding(.bottom, 28)
                         .frame(maxWidth: .infinity)
                     }
-                    .onChange(of: task.flow?.count) { _, _ in
+                    .onChange(of: task.flow?.count) { before, _ in
+                        // Opening a task that asks something of you stays at the top, where the asks are.
+                        if before == nil && task.asks?.isEmpty == false { return }
                         if let last = task.flow?.last { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(last.id, anchor: .bottom) } }
                     }
                 }

@@ -7,11 +7,20 @@ resolved or approved on its own. Tokens are kept in the macOS Keychain and hande
 Neither needs a webhook or a public address. Vision asks each service what is new every 30 seconds, so it works from
 behind a firewall.
 
+## What a task is waiting on you for
+
+A task under "Waiting on you" lists why, above its flow. GitLab asks you to reply to each unresolved thread someone else
+spoke in last (**Open thread** takes you to it) and to look at a failed pipeline; the first goes away when you reply or
+the thread resolves, the second when the pipeline passes or the merge request is merged or closed. Slack asks you to
+answer a followed thread whose newest message is someone else's, until you post there, and to read each related channel
+message. **Done** and **Not needed** take a line off the list and send nothing. When the last one goes, the task returns
+to "Can wait", unless you moved it to waiting yourself.
+
 ## GitLab
 
 **What you get.** For every merge request a task binds: comments and review comments, approvals, new commits, the
-pipeline's verdict, merged or closed. A comment from someone else, or a failed pipeline, moves the task back to
-"waiting on you". The binding's label follows the merge request (`open · pipeline failed`).
+pipeline's verdict, merged or closed. An unanswered comment from someone else, or a failed pipeline, moves the task back
+to "waiting on you"; a comment on a thread that is already resolved only lands in the flow. The binding's label follows the merge request (`open · pipeline failed`).
 
 **Connect.**
 

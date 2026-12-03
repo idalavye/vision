@@ -10,7 +10,7 @@ gets the same API. This page describes the kernel; [extensions.md](extensions.md
 └───────────────▲───────────────────────────────────────────┬───────────────┘
                 │ JSON-RPC 2.0, one JSON object per line, on stdio            │
 ┌───────────────┴───────────────────────────────────────────▼───────────────┐
-│  kernel        tasks · bindings · events (SQLite)                          │
+│  kernel        tasks · bindings · events · asks (SQLite)                   │
 │                RPC server · webhook listener (127.0.0.1) · extension host  │
 ├────────────────────────────────────────────────────────────────────────────┤
 │  extensions    sessions · assistant · webhooks · yours                     │
@@ -22,6 +22,7 @@ gets the same API. This page describes the kernel; [extensions.md](extensions.md
 | Part | File | What it does |
 |---|---|---|
 | Store | `core/src/kernel/store.ts` | Tasks, what is bound to each, and the events that flowed into it, in SQLite. |
+| Asks | `core/src/kernel/asks.ts` | What each task is waiting on you for, and how that moves the task. |
 | RPC server | `core/src/kernel/rpc.ts` | JSON-RPC 2.0 over stdio for the app. |
 | Webhook listener | `core/src/kernel/hooks.ts` | `POST /hooks/<extension>/<name>` on this computer only. |
 | Extension host | `core/src/kernel/kernel.ts` | Loads extensions, hands each its API, routes events between them. |
@@ -46,6 +47,26 @@ extension defines: the kernel stores it and hands it back without reading it.
 **Routing.** An event that arrives for a thing (`gitlab !482`) is written into every task that binds that thing. An
 event may wake a task: a task in `later` or `done` moves back to `waiting`.
 
+**Ask.** Something a task is waiting on you for: `{ id, key, text, source, detail, openedAt }`. `text` is one sentence
+saying what is expected and where; `key` names the thing so that saying it again changes nothing; `detail` is JSON that
+takes the app there (`ref`, the binding it is about; `discussion`; `excerpt`; `reason`). Task summaries carry the open
+asks, the oldest first, and `waitingBy`.
+
+How asks move a task:
+
+- A new ask moves the task to `waiting`, from `later` or `done`. So does an open or hand-settled ask whose `mark` (which
+  note, which pipeline) is new. Refreshing an ask without a new mark moves nothing.
+- When the last open ask settles, a task that asks moved to `waiting` goes back to `later`. One you put there stays.
+- `waitingBy` says which it was: `asks`, `you`, or null when it was never recorded (a task that was already waiting
+  before asks existed). A null one stays in `waiting` until you move it.
+- Setting a task to `done` settles its asks, as if you had said so.
+- Removing a binding settles the open asks from that kind whose `detail.ref` is it.
+- An ask you settle by hand stays settled until its `mark` is new, or the extension has itself settled it since.
+- An event delivered with `wake` becomes a "Look at: …" ask, which only you settle. An extension that opens its own
+  asks turns that off (see [extensions.md](extensions.md)).
+
+Asks are kept in the `asks` table, and who moved a task to `waiting` in `waits`.
+
 ## Start-up
 
 1. `main.ts` creates the kernel on the data folder (`VISION_DATA_DIR`, default
@@ -65,7 +86,7 @@ extension. `extensions.list` reports each extension with its `error`, methods, w
 ```
 ~/.vision/
   config.json                the app's settings: AI connection in use, onboarding, the notch (no keys)
-  vision.sqlite              tasks, bindings, events
+  vision.sqlite              tasks, bindings, events, asks
   extensions/                your extensions (see extensions.md)
   extension-data/<id>/       one folder per extension, for its own files
     assistant/durable.sqlite the chat assistant's Pi Durable store
@@ -91,6 +112,7 @@ concurrently and each reply carries its request's `id`.
 | `tasks.bind` | `id`, `kind`, `ref`, `label?` | The task |
 | `tasks.unbind` | `id`, `kind`, `ref` | The task |
 | `tasks.addEvent` | `id`, `kind`, `source`, `who`, `text`, `note?`, `wake?` | The task |
+| `tasks.settleAsk` | `id`, `ask` (the ask's number) | The task. Settles one ask by hand: "Done" or "Not needed". |
 | `events.recent` | `limit?` | The newest events across all tasks |
 | `sessions.list` | | Every session from every provider, each with its `taskId` |
 
@@ -123,7 +145,7 @@ concurrently and each reply carries its request's `id`.
 
 | Method | Params | When |
 |---|---|---|
-| `tasks.changed` | `{ id }` (`null` when many changed) | A task was created, bound, unbound, changed state, or got an event. |
+| `tasks.changed` | `{ id }` (`null` when many changed) | A task was created, bound, unbound, changed state, got an event, or an ask on it changed. |
 | `sessions.changed` | the session list | The set of sessions, or any session's state, changed. Checked every 5 seconds. |
 
 Extensions may send their own with `vision.notify`.
@@ -158,7 +180,7 @@ session's issue (kind `jira`).
 
 | Event | Payload | When |
 |---|---|---|
-| `task.event` | `{ task, event, woke }` | An event was written into a task's flow, by the app or any extension. |
+| `task.event` | `{ task, event, woke }` | An event was written into a task's flow, by the app or any extension. `woke` is false when an ask, not the event, moves the task. |
 | `task.changed` | `{ id }` | A task was created, bound, unbound or changed state. |
 | `shutdown` | | The core is stopping. |
 

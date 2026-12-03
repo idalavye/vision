@@ -479,6 +479,11 @@ final class AppModel {
         await run { core in let _: VTask = try await core.call("tasks.setState", ["id": .string(id), "state": .string(state.rawValue)]) }
     }
 
+    /// "Done" or "Not needed" on something the task was waiting on you for.
+    func settleAsk(_ task: String, _ ask: Int) async {
+        await run { core in let _: VTask = try await core.call("tasks.settleAsk", ["id": .string(task), "ask": .int(ask)]) }
+    }
+
     func bind(_ id: String, kind: BindingKind, ref: String, label: String) async {
         await run { core in
             let _: VTask = try await core.call("tasks.bind", ["id": .string(id), "kind": .string(kind.rawValue), "ref": .string(ref), "label": .string(label)])

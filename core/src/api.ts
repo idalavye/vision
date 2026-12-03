@@ -10,11 +10,13 @@
  *         });
  *     }
  *
- * The kernel owns tasks, bindings, events, the app's RPC channel and the webhook listener. Everything else (the chat
+ * The kernel owns tasks, bindings, events, asks, the app's RPC channel and the webhook listener. Everything else (the chat
  * assistant, the session readers, custom webhooks, and later GitHub, GitLab, Jira, Slack) is an extension.
  */
+import type { Ask, NewAsk } from "./kernel/asks.js";
 import type { Binding, FlowEvent, Task, TaskState, TaskSummary } from "./kernel/store.js";
 
+export type { Ask, NewAsk };
 export type { Binding, FlowEvent, Task, TaskState, TaskSummary };
 
 /** Something that happened, to be written into a task's flow. */
@@ -36,7 +38,10 @@ export interface NewEvent {
 }
 
 export interface EventOptions {
-	/** Move a parked task back to "waiting on you". */
+	/**
+	 * Move a parked task back to "waiting on you". The kernel opens a "Look at: …" ask for the event, unless the
+	 * extension called `asks.replaceWake()`.
+	 */
 	wake?: boolean;
 }
 
@@ -117,6 +122,16 @@ export interface VisionAPI {
 		/** The ids of every task that binds this thing. */
 		boundTo(kind: string, ref: string): string[];
 		addEvent(id: string, event: NewEvent, options?: EventOptions): Task | undefined;
+	};
+
+	/** What a task is waiting on the engineer for. Keys are this extension's own. */
+	readonly asks: {
+		/** Opens an ask, or refreshes the one with this key. A new one moves the task to "waiting on you". */
+		open(taskId: string, ask: NewAsk): Task | undefined;
+		/** The thing is done. When no ask is left, a task that asks moved to waiting goes back to "can wait". */
+		settle(taskId: string, key: string): Task | undefined;
+		/** Says this extension opens its own asks: from now on `wake` on its events does nothing. */
+		replaceWake(): void;
 	};
 
 	/**

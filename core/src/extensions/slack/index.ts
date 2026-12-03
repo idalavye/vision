@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { VisionAPI } from "../../api.js";
 import { clip, loadJson, message, param, saveJson } from "../shared.js";
+import { askAboutMessage, askAboutThread } from "./asks.js";
 
 /**
  * Slack. A task follows Slack in two ways:
@@ -77,6 +78,8 @@ export default function slack(vision: VisionAPI): void {
 	let lastError = "";
 	let followed = 0;
 	let busy = false;
+	// What needs the engineer here is said as asks (./asks.ts), and those move the task.
+	vision.asks.replaceWake();
 
 	async function call<T>(token: string, method: string, query: Record<string, string> = {}): Promise<T> {
 		let response: Response;
@@ -195,6 +198,21 @@ export default function slack(vision: VisionAPI): void {
 							delivered += 1;
 						}
 					}
+					// --- Asks: is the newest message in this thread someone else's? ---
+					const fresh = replies.messages.filter((m) => worthShowing(m) && (!seen || isNewer(m.ts, seen)));
+					const latest = fresh.sort((a, b) => Number(a.ts) - Number(b.ts)).at(-1);
+					if (latest) {
+						await askAboutThread(vision, {
+							ref,
+							firstLook: !seen,
+							ts: latest.ts,
+							mine: latest.user === conn.userId,
+							who: () => nameOf(conn, latest.user, latest.username ?? "Someone"),
+							where: () => channelName(conn, channel),
+							text: () => readable(conn, latest.text ?? ""),
+						});
+					}
+
 					state.seen[ref] = newest(replies.messages, seen ?? ts);
 					followed += 1;
 					continue;
@@ -219,6 +237,7 @@ export default function slack(vision: VisionAPI): void {
 							{ kind: "Message", source: "slack", who: `${who} · #${parsed.channel}`, text: `“${clip(text)}”`, note: `Matched to this task: mentions ${hit}.` },
 							{ wake: true },
 						);
+						askAboutMessage(vision, task.id, { ref, ts: posted.ts, who, channel: parsed.channel, text, reason: `mentions ${hit}` });
 						delivered += 1;
 					}
 				}

@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import type { AgentSession, EventOptions, Extension, NewEvent, SessionProvider, Source, VisionAPI, VisionEvents } from "../api.js";
 import { HookServer } from "./hooks.js";
 import { RpcError, RpcServer, str } from "./rpc.js";
-import { Store, type Task, type TaskState } from "./store.js";
+import { type FlowEvent, Store, type Task, type TaskState } from "./store.js";
 
 const STATES: TaskState[] = ["waiting", "later", "done"];
 const NAME = /^[a-z][a-z0-9-]*$/;
@@ -23,7 +23,7 @@ export interface ExtensionInfo {
 type Listener = (payload: never) => void | Promise<void>;
 
 /**
- * The kernel: tasks, bindings and events in SQLite, the JSON-RPC channel to the app, the webhook listener, and the
+ * The kernel: tasks, bindings, events and asks in SQLite, the JSON-RPC channel to the app, the webhook listener, and the
  * extension host. It knows nothing about any one service; extensions bring those.
  */
 export class Kernel {
@@ -35,6 +35,8 @@ export class Kernel {
 	private readonly providers: SessionProvider[] = [];
 	private readonly listeners = new Map<string, Listener[]>();
 	private readonly extensions: ExtensionInfo[] = [];
+	/** Extensions that open their own asks, so their `wake` is not turned into one. */
+	private readonly asking = new Set<string>();
 
 	constructor(readonly dataDir: string) {
 		mkdirSync(dataDir, { recursive: true });
@@ -71,14 +73,28 @@ export class Kernel {
 		void this.emit("task.changed", { id });
 	}
 
-	private addEvent(id: string, event: NewEvent, source: string, options: EventOptions = {}): Task | undefined {
+	private addEvent(id: string, event: NewEvent, source: string, options: EventOptions = {}, ref?: string): Task | undefined {
 		const before = this.store.getTask(id);
 		if (!before) return undefined;
-		const task = this.store.addEvent(id, { ...event, source: event.source ?? source }, options.wake === true) as Task;
+		let task = this.store.addEvent(id, { ...event, source: event.source ?? source }) as Task;
 		const written = task.flow[task.flow.length - 1];
+		if (written && options.wake === true) task = this.lookAt(id, written, ref);
 		this.rpc.notify("tasks.changed", { id });
 		if (written) void this.emit("task.event", { task, event: written, woke: before.state !== "waiting" && task.state === "waiting" });
 		return task;
+	}
+
+	/** A woken event nobody described an ask for: ask the engineer to look at it, until they say they have. */
+	private lookAt(id: string, event: FlowEvent, ref: string | undefined): Task {
+		const line = `${event.kind}: ${event.text}`;
+		this.store.asks.open(id, "", {
+			key: `event:${event.id}`,
+			text: `Look at: ${line.length > 160 ? `${line.slice(0, 159).trimEnd()}…` : line}`,
+			source: event.source,
+			at: event.at,
+			detail: ref ? { ref } : null,
+		});
+		return this.store.getTask(id) as Task;
 	}
 
 	/** Every session, with the task it belongs to: the one that binds it by name, or else the one that binds its issue. */
@@ -96,6 +112,10 @@ export class Kernel {
 			const byIssue = session.issue ? this.store.tasksBoundTo("jira", session.issue) : [];
 			return { ...session, taskId: byName[0] ?? byIssue[0] ?? null };
 		});
+	}
+
+	private wakes(extension: string, options: EventOptions | undefined): EventOptions {
+		return this.asking.has(extension) ? { ...options, wake: false } : (options ?? {});
 	}
 
 	// --- The kernel's own RPC methods ---
@@ -168,6 +188,14 @@ export class Kernel {
 				str(p, "id"),
 			),
 		);
+		own("tasks.settleAsk", (p) => {
+			const id = str(p, "id");
+			found(store.getTask(id), id);
+			if (typeof p.ask !== "number") throw new RpcError(-32602, '"ask" must be a number');
+			if (!store.asks.settleById(id, p.ask)) throw new RpcError(-32004, `No ask ${p.ask} on ${id}`);
+			this.changed(id);
+			return store.getTask(id);
+		});
 		own("events.recent", (p) => store.recentEvents(typeof p.limit === "number" ? p.limit : 20));
 		own("sessions.list", () => this.sessions());
 	}
@@ -209,11 +237,25 @@ export class Kernel {
 					return task;
 				},
 				boundTo: (kind, ref) => store.tasksBoundTo(kind, ref),
-				addEvent: (id, event, options) => kernel.addEvent(id, event, info.id, options),
+				addEvent: (id, event, options) => kernel.addEvent(id, event, info.id, kernel.wakes(info.id, options)),
+			},
+			asks: {
+				open: (id, ask) => {
+					if (!store.getTask(id)) return undefined;
+					if (store.asks.open(id, info.id, { ...ask, source: ask.source ?? info.id })) kernel.changed(id);
+					return store.getTask(id);
+				},
+				settle: (id, key) => {
+					if (store.asks.settle(id, info.id, key, "extension")) kernel.changed(id);
+					return store.getTask(id);
+				},
+				replaceWake: () => {
+					kernel.asking.add(info.id);
+				},
 			},
 			deliver: (target, event, options) => {
 				const ids = store.tasksBoundTo(target.kind, target.ref);
-				for (const id of ids) kernel.addEvent(id, event, target.kind, options);
+				for (const id of ids) kernel.addEvent(id, event, target.kind, kernel.wakes(info.id, options), target.ref);
 				return ids;
 			},
 			on: (event, handler) => {
