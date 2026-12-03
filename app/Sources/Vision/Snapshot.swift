@@ -18,6 +18,28 @@ enum Snapshotter {
         Settings.ephemeral = true
         setenv("VISION_DATA_DIR", scratch.path, 1)
         setenv("VISION_HOOKS_PORT", "0", 1)
+        // Never your own pi: the pictures show the sample sessions below.
+        setenv("VISION_PI_SESSIONS_DIR", scratch.appendingPathComponent("pi-sessions").path, 1)
+        setenv("VISION_PI_AGENT_DIR", scratch.appendingPathComponent("pi-agent").path, 1)
+    }
+
+    private static func sampleSessions(into model: AppModel) {
+        let clock = ISO8601DateFormatter()
+        clock.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let now = clock.string(from: .now)
+        func session(_ tool: String, _ id: String, _ name: String?, _ state: String, _ role: String?, _ task: String?) -> AgentSession {
+            AgentSession(tool: tool, id: id, name: name, cwd: "/Users/you/work/payments", lastActivityAt: now, state: state, role: role, issue: nil, taskId: task)
+        }
+        model.sessions = [
+            session("pi", "s1", "PAY-1287", "working", "task", "T-1"),
+            session("pi", "s2", "review PAY-1312", "waiting", "review", "T-5"),
+            session("opencode", "s3", "qa PAY-1298", "idle", "qa", "T-4"),
+            session("pi", "s4", nil, "idle", nil, nil),
+        ]
+        model.piLink = PiLink(
+            available: true, installed: true, outdated: false, path: "/Users/you/.pi/agent/extensions/vision.js", connected: ["s1", "s2"],
+            messages: [PiLink.Said(sessionId: "s1", name: "PAY-1287", text: "Capture retry tests pass. Nothing is committed yet; say when.", at: now)]
+        )
     }
 
     private static let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("vision-snapshot-\(UUID().uuidString)")
@@ -74,9 +96,18 @@ enum Snapshotter {
             model.reviewThread = MRReview.sample.threads.first?.id
             for (name, route) in screens {
                 if case .task(let id) = route { await model.open(id) } else { model.route = route }
+                sampleSessions(into: model)
                 try? await Task.sleep(for: .milliseconds(500))
                 // The frame view, so the traffic lights are in the picture.
                 write(host.superview ?? host, to: folder.appendingPathComponent("\(name)-\(suffix).png"))
+            }
+
+            // A task whose session can take a prompt.
+            if let task = model.tasks.first(where: { $0.bindings.contains { $0.ref == "review PAY-1312" } }) {
+                await model.open(task.id)
+                sampleSessions(into: model)
+                try? await Task.sleep(for: .milliseconds(500))
+                write(host.superview ?? host, to: folder.appendingPathComponent("task-prompt-\(suffix).png"))
             }
 
             // Home with the rail folded away.

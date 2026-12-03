@@ -410,12 +410,16 @@ private struct ToolRow: Identifiable {
     let tag: String
     var active = false
     var tool: Tool?
+    /// The row that opens onto installing Vision's extension in pi.
+    var installsPi = false
 }
 
 struct ToolsList: View {
     @Environment(AppModel.self) private var model
     // In a snapshot render the GitLab row starts open, so the picture shows the form.
     @State private var form = ToolForm(open: Snapshotter.folder == nil ? nil : "gitlab")
+
+    @State private var piOpen = false
 
     private func source(_ id: String) -> WatchSource? { model.sources.first { $0.id == id } }
 
@@ -434,7 +438,8 @@ struct ToolsList: View {
             ToolRow(
                 id: "pi", name: "pi sessions",
                 hint: pi?.on == true ? "\(Rich.count(count)) session\(count == 1 ? "" : "s") in the last week. Read from pi's session files." : (pi?.detail ?? "Not found on this Mac."),
-                tag: pi?.on == true ? "Found" : "Not found", active: pi?.on == true
+                tag: model.piLink?.installed == true ? (model.piLink?.outdated == true ? "Update" : "Installed") : pi?.on == true ? "Found" : "Not found",
+                active: pi?.on == true, installsPi: model.piLink != nil
             ),
             ToolRow(id: "opencode", name: "opencode sessions", hint: source("opencode")?.detail ?? "Not found on this Mac.", tag: "Not yet"),
         ]
@@ -457,6 +462,19 @@ struct ToolsList: View {
                     .buttonStyle(.plain)
                     if open {
                         ToolBody(tool: tool, form: form).padding(.horizontal, 14).padding(.bottom, 14).transition(.opacity)
+                    }
+                }
+                .background(row.active ? P.primaryLight : .clear)
+            } else if row.installsPi {
+                VStack(alignment: .leading, spacing: 0) {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.2)) { piOpen.toggle() }
+                    } label: {
+                        RowHead(name: row.name, hint: row.hint, tag: row.tag, active: row.active, chevron: piOpen)
+                    }
+                    .buttonStyle(.plain)
+                    if piOpen {
+                        PiToolBody().padding(.horizontal, 14).padding(.bottom, 14).transition(.opacity)
                     }
                 }
                 .background(row.active ? P.primaryLight : .clear)

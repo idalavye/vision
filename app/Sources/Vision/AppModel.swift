@@ -25,6 +25,8 @@ final class AppModel {
     var route: Route = .home
     var tasks: [VTask] = []
     var sessions: [AgentSession] = []
+    /// Which pi sessions can receive, and what they said. Nil when the core has no `pi` extension.
+    var piLink: PiLink?
     var stream: [FlowEvent] = []
     var sources: [WatchSource] = []
     var current: VTask?
@@ -128,6 +130,7 @@ final class AppModel {
             async let current: Current = core.call("connection.current")
             (self.tasks, self.sessions, self.stream, self.sources) = try await (tasks, sessions, stream, sources)
             modelName = try await current.model.flatMap { $0.isEmpty ? nil : $0 }
+            piLink = try? await core.call("pi.status")
             if case .task(let id) = route { self.current = try await core.call("tasks.get", ["id": .string(id)]) }
             problem = nil
             loaded = true
@@ -473,6 +476,35 @@ final class AppModel {
 
     func loadSample() async {
         await run { core in let _: [VTask] = try await core.call("dev.seed") }
+    }
+
+    // MARK: - pi sessions
+
+    /// Sends one prompt to one session. Only the prompt box's Send calls this.
+    func sendPrompt(_ text: String, to sessionId: String, from taskId: String?) async -> (sentence: String, failed: Bool) {
+        guard let core else { return (problem ?? "Vision's core is not running.", true) }
+        struct Sent: Decodable, Sendable { let queued: Bool }
+        var params: [String: JSON] = ["sessionId": .string(sessionId), "text": .string(text)]
+        if let taskId { params["taskId"] = .string(taskId) }
+        do {
+            let sent: Sent = try await core.call("pi.send", params)
+            await refresh()
+            return (sent.queued ? "Sent. It takes it up when its current run ends." : "Sent.", false)
+        } catch {
+            return (error.localizedDescription, true)
+        }
+    }
+
+    /// `pi.install` or `pi.uninstall`, from its button in Settings → Tools. Returns why it failed, or nil.
+    func changePi(_ method: String) async -> String? {
+        guard let core else { return problem ?? "Vision's core is not running." }
+        do {
+            piLink = try await core.call(method)
+            await refresh()
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
     }
 
     // MARK: - Chat

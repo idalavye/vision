@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Extension } from "./api.js";
 import assistant from "./extensions/assistant/index.js";
 import gitlab from "./extensions/gitlab/index.js";
+import pi from "./extensions/pi/index.js";
 import sessions from "./extensions/sessions/index.js";
 import slack from "./extensions/slack/index.js";
 import webhooks from "./extensions/webhooks.js";
@@ -13,6 +14,7 @@ import { seedSample } from "./seed.js";
 /** What ships with Vision. Each is an ordinary extension: it gets the same API a user's extension gets. */
 const BUILT_IN: [string, Extension][] = [
 	["sessions", sessions],
+	["pi", pi],
 	["assistant", assistant],
 	["webhooks", webhooks],
 	["gitlab", gitlab],

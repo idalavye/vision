@@ -1,4 +1,4 @@
-# Connecting GitLab and Slack
+# Connecting GitLab, Slack and pi
 
 Both connect with a token you create, in **Settings → Tools**. Following is read-only. The only things Vision ever
 writes are the review actions on a GitLab merge request, and each of those is one button you press: nothing is sent,
@@ -76,6 +76,31 @@ The token acts as you, so Vision sees the channels you are in. All five scopes a
 **Follow in Slack** → paste the link.
 
 **Follow a channel.** Open a task → **Follow in Slack** → write `#channel-name`.
+
+## pi sessions
+
+Vision reads your pi sessions from their files with no setup. To talk with a running one, install Vision's extension:
+**Settings → Tools → pi sessions → Install in pi**.
+
+**What it does.** It writes one file, `~/.pi/agent/extensions/vision.js` (under `PI_CODING_AGENT_DIR` if you set that
+for Vision), and nothing else in pi's folder. **Remove from pi** deletes it. Sessions you start afterwards load it;
+run `/reload` in ones already open. After a Vision update the row says **Update** when the file is old.
+
+**Send a prompt.** A connected session has **Prompt** on its row in Sessions, and on its chip in a task that binds it
+by name. What you send appears in that terminal as your own message and runs there. If the agent is busy it waits
+until the run ends. The task's flow records it as from You. Slash commands are sent as plain text, not run.
+
+**Hear from a session.** The agent has a `message_vision` tool; ask it, for example, "tell Vision when the tests pass".
+The message lands in the flow of the tasks that bind the session by name (or, if none does, the tasks that bind its
+issue) and moves them to "waiting on you". With no task it shows on the session's row.
+
+**The connection.** The extension connects to 127.0.0.1; Vision listens only while the file is installed. The port and
+a new token each start are in `~/.vision/extension-data/pi/link.json`, readable by you alone. Each side proves it
+knows the token without sending it, so another program that takes the port later cannot put a prompt in a session.
+Only interactive (and `--mode rpc`) sessions connect; `pi -p` and subagent runs do not.
+
+**Limits.** pi only. A prompt is text, up to what fits one line of the protocol; no images. Replies are not streamed
+back: Vision shows what the agent chooses to send. Two processes on one session: the one that connected last receives.
 
 ## Trying it with demo accounts
 

@@ -5,9 +5,15 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { smokePi } from "./smoke.pi.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dataDir = mkdtempSync(join(tmpdir(), "vision-smoke-"));
+// pi's folders, stand-ins too: nothing here reads your sessions or writes into ~/.pi.
+const piAgentDir = join(dataDir, "pi-agent");
+const piSessionsDir = join(dataDir, "pi-sessions");
+mkdirSync(piAgentDir);
+mkdirSync(piSessionsDir);
 // A stand-in for the AI services, on this computer: an OpenAI-compatible model list and streamed chat completion, and
 // Anthropic's model list and streamed Messages API. It starts first so the core can be pointed at it.
 let sawKey = "";
@@ -161,7 +167,7 @@ writeFileSync(
 );
 writeFileSync(join(dataDir, "extensions", "broken.js"), "export default function () { throw new Error('It broke on purpose.'); }\n");
 const child = spawn(process.execPath, [join(here, "main.js")], {
-	env: { ...process.env, VISION_DATA_DIR: dataDir, VISION_HOOKS_PORT: "0", VISION_ANTHROPIC_URL: origin, VISION_SLACK_URL: `${origin}/slack`, VISION_GITLAB_POLL_MS: "3600000", VISION_SLACK_POLL_MS: "3600000" },
+	env: { ...process.env, VISION_PI_AGENT_DIR: piAgentDir, VISION_PI_SESSIONS_DIR: piSessionsDir, VISION_PI_LINK: "", VISION_DATA_DIR: dataDir, VISION_HOOKS_PORT: "0", VISION_ANTHROPIC_URL: origin, VISION_SLACK_URL: `${origin}/slack`, VISION_GITLAB_POLL_MS: "3600000", VISION_SLACK_POLL_MS: "3600000" },
 	stdio: ["pipe", "pipe", "inherit"],
 });
 
@@ -325,6 +331,8 @@ try {
 	const related = afterSlack.flow.find((e) => e.note === "Matched to this task: mentions !7.");
 	check("the thread's reply arrives, with the mention readable", heard.delivered === 2 && inThread?.who === "Selin · #payments-eng" && inThread.text.includes("@you"), inThread?.text);
 	check("the channel delivers only the related message", related?.who === "Selin · #incidents" && !afterSlack.flow.some((e) => e.text.includes("lunch")), related?.text);
+
+	await smokePi({ call, check, dataDir, agentDir: piAgentDir });
 
 	const address = `${origin}/v1`;
 	try {

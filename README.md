@@ -111,3 +111,7 @@ Keys are the one thing that is not there: they stay in the macOS Keychain.
 Vision reads `~/.pi/agent/sessions`. A session binds to a task by its name (`pi --name`, or `/name` inside pi): an issue
 key (`PAY-1287`), `review` plus a key, or `qa` plus a key. Its state (working, needs input, idle) is a guess from the
 last entry in the file and how long ago it was written.
+
+
+To send a running session a prompt from Vision, and to let it message you, install Vision's pi extension in
+**Settings → Tools → pi sessions** ([what it does](docs/integrations.md#pi-sessions)).

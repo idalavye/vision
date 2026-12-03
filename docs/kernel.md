@@ -13,7 +13,7 @@ gets the same API. This page describes the kernel; [extensions.md](extensions.md
 │  kernel        tasks · bindings · events (SQLite)                          │
 │                RPC server · webhook listener (127.0.0.1) · extension host  │
 ├────────────────────────────────────────────────────────────────────────────┤
-│  extensions    sessions · assistant · webhooks · yours                     │
+│  extensions    sessions · pi · assistant · webhooks · yours                │
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -51,7 +51,7 @@ event may wake a task: a task in `later` or `done` moves back to `waiting`.
    `~/.vision`) and opens `vision.sqlite`.
 2. The webhook listener starts on `127.0.0.1`, port `VISION_HOOKS_PORT` (default `4747`). If that port is taken, it
    takes any free port for this run and logs which. `0` asks for a free port outright.
-3. The built-in extensions load, in order: `sessions`, `assistant`, `webhooks`, `gitlab`, `slack`.
+3. The built-in extensions load, in order: `sessions`, `pi`, `assistant`, `webhooks`, `gitlab`, `slack`.
 4. Your extensions load from `<data folder>/extensions/`, in name order.
 5. The kernel serves the app until the app closes stdin. Then every `shutdown` listener runs, the listener closes, and
    the store closes.
@@ -69,6 +69,8 @@ extension. `extensions.list` reports each extension with its `error`, methods, w
   extension-data/<id>/       one folder per extension, for its own files
     assistant/durable.sqlite the chat assistant's Pi Durable store
     webhooks/token           the custom webhook token, mode 0600
+    pi/link.json             port and token for pi sessions, mode 0600, only while Vision runs and is installed in pi
+    pi/messages.json         the newest message each pi session sent, mode 0600
 ```
 
 ## JSON-RPC
@@ -108,6 +110,9 @@ concurrently and each reply carries its request's `id`.
 | `connection.clear` | assistant | Stops using the connection. |
 | `chat.send` | assistant | `{ text, requestId? }` → `{ text, submissionId }`. |
 | `webhooks.info` | webhooks | `{ url, token }` for the custom webhook. |
+| `pi.status` | pi | `{ available, installed, outdated, path, connected, messages }`: whether Vision's extension is in pi, the ids of the sessions that can receive, and the newest message of each session that sent one. |
+| `pi.send` | pi | `{ sessionId, text, taskId? }` → `{ queued, tasks }`. Hands one prompt to a connected session and records it in the flow of `taskId` and of the tasks the session belongs to. An error means it was not recorded. |
+| `pi.install`, `pi.uninstall` | pi | Writes or removes Vision's one extension file in pi's folder, and starts or stops listening. Returns `pi.status`. |
 | `gitlab.test`, `slack.test` | gitlab, slack | Checks a token and says who it is, as `{ ok, sentence }`. |
 | `gitlab.connect`, `slack.connect` | gitlab, slack | Starts reading with `{ address?, token }`. The token stays in memory. |
 | `gitlab.disconnect`, `slack.disconnect` | gitlab, slack | Stops reading. |
@@ -124,6 +129,7 @@ concurrently and each reply carries its request's `id`.
 |---|---|---|
 | `tasks.changed` | `{ id }` (`null` when many changed) | A task was created, bound, unbound, changed state, or got an event. |
 | `sessions.changed` | the session list | The set of sessions, or any session's state, changed. Checked every 5 seconds. |
+| `pi.changed` | `{}` | A pi session connected, left, was renamed or sent a message. |
 
 Extensions may send their own with `vision.notify`.
 
