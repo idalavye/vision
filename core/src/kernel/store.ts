@@ -42,10 +42,18 @@ export interface TaskSummary {
 	asks: Ask[];
 	/** Who put it in "waiting on you". Null in another state, or when that was never recorded. */
 	waitingBy: "you" | "asks" | null;
+	/** How many events from outside arrived after the last one the engineer has seen. */
+	unread: number;
 }
 
 export interface Task extends TaskSummary {
 	flow: FlowEvent[];
+}
+
+export interface UnreadEvent extends FlowEvent {
+	taskId: string;
+	/** It was written as one that needs the engineer: it moves a parked task back to "waiting on you". */
+	wakes: boolean;
 }
 
 interface TaskRow {
@@ -86,6 +94,11 @@ CREATE TABLE IF NOT EXISTS events (
 	at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS events_by_task ON events (task_id, id);
+CREATE TABLE IF NOT EXISTS seen (
+	task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+	event_id INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS wakes (event_id INTEGER PRIMARY KEY REFERENCES events(id) ON DELETE CASCADE);
 `;
 
 const EVENT_COLUMNS = "id, kind, source, who, text, note, detail, at";
@@ -102,6 +115,12 @@ function readEvent<T extends FlowEvent>(row: EventRow<T>): T {
 	return { ...row, detail } as unknown as T;
 }
 
+/**
+ * An event (`e`) that is news to the engineer: not their own and not the assistant's. Extensions write what the engineer
+ * did on a service under that service's source, as "You" or "You · #channel".
+ */
+const OUTSIDE = "e.source NOT IN ('you', 'vision') AND e.who <> 'You' AND e.who NOT LIKE 'You · %'";
+
 /** Vision's own state: tasks, what is bound to each, and the events that flowed into it. */
 export class Store {
 	private readonly db: DatabaseSync;
@@ -114,6 +133,8 @@ export class Store {
 		this.db.exec(SCHEMA);
 		this.addMissingColumn("events", "detail", "TEXT");
 		this.asks = new Asks(this.db);
+		// A task with no mark yet (from before marks were kept) starts read, so an update does not light everything up.
+		this.db.exec("INSERT OR IGNORE INTO seen (task_id, event_id) SELECT t.id, COALESCE((SELECT MAX(id) FROM events WHERE task_id = t.id), 0) FROM tasks t");
 	}
 
 	/** There are no migrations: a database made before a nullable column existed gets it here. */
@@ -151,7 +172,15 @@ export class Store {
 			bindings: this.bindingsOf(row.id),
 			asks: this.asks.openOf(row.id),
 			waitingBy: row.state === "waiting" ? this.asks.waitingBy(row.id) : null,
+			unread: this.unreadCount(row.id),
 		};
+	}
+
+	private unreadCount(id: string): number {
+		const row = this.db
+			.prepare(`SELECT COUNT(*) AS n FROM events e JOIN seen s ON s.task_id = e.task_id WHERE e.task_id = ? AND e.id > s.event_id AND ${OUTSIDE}`)
+			.get(id) as { n: number };
+		return row.n;
 	}
 
 	listTasks(): TaskSummary[] {
@@ -175,6 +204,7 @@ export class Store {
 				.prepare("INSERT INTO tasks (id, title, state, last, created_at, updated_at) VALUES (?, ?, ?, '', ?, ?)")
 				.run(id, title, state, now, now);
 			this.asks.moved(id, state);
+			this.db.prepare("INSERT INTO seen (task_id, event_id) VALUES (?, 0)").run(id);
 			this.db.exec("COMMIT");
 			return this.getTask(id) as Task;
 		} catch (error) {
@@ -222,19 +252,52 @@ export class Store {
 		const task = this.getTask(id);
 		if (!task) return undefined;
 		const at = event.at ?? new Date().toISOString();
-		this.db
+		const written = this.db
 			.prepare("INSERT INTO events (task_id, kind, source, who, text, note, detail, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
 			.run(id, event.kind, event.source, event.who, event.text, event.note ?? null, event.detail ? JSON.stringify(event.detail) : null, at);
+		if (wake) this.db.prepare("INSERT INTO wakes (event_id) VALUES (?)").run(written.lastInsertRowid);
 		const state: TaskState = wake && task.state !== "waiting" ? "waiting" : task.state;
 		this.db.prepare("UPDATE tasks SET last = ?, state = ?, updated_at = ? WHERE id = ?").run(`${event.kind}: ${event.text}`, state, at, id);
 		return this.getTask(id);
 	}
 
+	/** Remembers an event as one that needs the engineer, whether or not it moved the task. */
+	rememberWake(eventId: number): void {
+		this.db.prepare("INSERT OR IGNORE INTO wakes (event_id) VALUES (?)").run(eventId);
+	}
+
+	/**
+	 * Marks the task's flow as seen up to `upTo`, or to its newest event. The mark only moves forward. Returns whether it
+	 * moved.
+	 */
+	markSeen(id: string, upTo?: number): boolean {
+		const row = this.db.prepare("SELECT COALESCE(MAX(id), 0) AS newest FROM events WHERE task_id = ?").get(id) as { newest: number };
+		const mark = upTo === undefined ? row.newest : Math.min(upTo, row.newest);
+		const result = this.db.prepare("UPDATE seen SET event_id = ? WHERE task_id = ? AND event_id < ?").run(mark, id, mark);
+		return Number(result.changes) > 0;
+	}
+
+	/** Unread events from outside with an id above `after`, across every task, oldest first. */
+	unreadEvents(after = 0): UnreadEvent[] {
+		const rows = this.db
+			.prepare(
+				`SELECT e.id, e.task_id AS taskId, e.kind, e.source, e.who, e.text, e.note, e.at, w.event_id IS NOT NULL AS wakes
+				FROM events e JOIN seen s ON s.task_id = e.task_id LEFT JOIN wakes w ON w.event_id = e.id
+				WHERE e.id > ? AND e.id > s.event_id AND ${OUTSIDE} ORDER BY e.id`,
+			)
+			.all(after) as unknown as (Omit<UnreadEvent, "wakes"> & { wakes: number })[];
+		return rows.map((row) => ({ ...row, wakes: row.wakes === 1 }));
+	}
+
 	/** The newest events across every task, newest first: the "live" stream on Home. */
-	recentEvents(limit = 20): (FlowEvent & { taskId: string })[] {
-		const events = this.db
-			.prepare(`SELECT task_id AS taskId, ${EVENT_COLUMNS} FROM events ORDER BY id DESC LIMIT ?`)
-			.all(limit) as unknown as EventRow<FlowEvent & { taskId: string }>[];
-		return events.map((event) => readEvent<FlowEvent & { taskId: string }>(event));
+	recentEvents(limit = 20): (FlowEvent & { taskId: string; unread: boolean })[] {
+		type Recent = FlowEvent & { taskId: string };
+		const rows = this.db
+			.prepare(
+				`SELECT e.id, e.task_id AS taskId, e.kind, e.source, e.who, e.text, e.note, e.detail, e.at, e.id > s.event_id AND ${OUTSIDE} AS unread
+				FROM events e JOIN seen s ON s.task_id = e.task_id ORDER BY e.id DESC LIMIT ?`,
+			)
+			.all(limit) as unknown as (EventRow<Recent> & { unread: number })[];
+		return rows.map(({ unread, ...row }) => ({ ...readEvent<Recent>(row as EventRow<Recent>), unread: unread === 1 }));
 	}
 }

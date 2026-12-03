@@ -424,6 +424,34 @@ try {
 	const echo = await call<{ id: string; seen: number }>("echo.seen");
 	check("the user extension heard the event", echo.id === "echo" && echo.seen >= 1, echo.seen);
 
+	// Unread: only what comes from outside counts, until the task's flow is seen.
+	type Summary = { id: string; unread: number };
+	const unreadOf = async (id: string) => (await call<Summary[]>("tasks.list")).find((t) => t.id === id)?.unread;
+	check("sample history starts read", (await unreadOf("T-1")) === 0 && (await unreadOf("T-6")) === 0);
+	const news = await call<Summary>("tasks.create", { title: "Unread marks" });
+	check("a new task has nothing unread", news.unread === 0, news.unread);
+	await call("tasks.addEvent", { id: news.id, kind: "Comment", source: "gitlab", who: "Elif", text: "Does the retry cover a 502?", wake: true });
+	check("an outside event makes the unread count 1", (await unreadOf(news.id)) === 1);
+	await call("tasks.addEvent", { id: news.id, kind: "Note", source: "you", who: "You", text: "Looking." });
+	await call("tasks.addEvent", { id: news.id, kind: "Answer", source: "vision", who: "Vision", text: "It does." });
+	await call("tasks.addEvent", { id: news.id, kind: "Comment", source: "gitlab", who: "You", text: "It does." });
+	await call("tasks.addEvent", { id: news.id, kind: "Message", source: "slack", who: "You · #payments-eng", text: "Fixed." });
+	check("your own and the assistant's events do not count", (await unreadOf(news.id)) === 1, await unreadOf(news.id));
+	const waiting = await call<{ id: number; taskId: string; who: string; wakes: boolean }[]>("events.unread");
+	const fromElif = waiting.find((e) => e.taskId === news.id);
+	check("events.unread lists it, as one that needs you", waiting.filter((e) => e.taskId === news.id).length === 1 && fromElif?.who === "Elif" && fromElif.wakes);
+	check("events.unread after its id is empty", (await call<unknown[]>("events.unread", { after: fromElif?.id ?? 0 })).length === 0);
+	const stream = await call<{ taskId: string; who: string; unread: boolean }[]>("events.recent", { limit: 5 });
+	check("events.recent says which are unread", stream.filter((e) => e.unread).map((e) => e.who).join(",") === "Elif", stream.map((e) => e.unread));
+	const early = await call<Summary>("tasks.markSeen", { id: news.id, upTo: (fromElif?.id ?? 1) - 1 });
+	check("markSeen up to an earlier event leaves it unread", early.unread === 1, early.unread);
+	const read = await call<Summary>("tasks.markSeen", { id: news.id });
+	check("tasks.markSeen clears it", read.unread === 0 && (await unreadOf(news.id)) === 0);
+	await call("tasks.addEvent", { id: news.id, kind: "Pipeline", source: "gitlab", who: "Pipeline", text: "Passed.", wake: false });
+	const quietOne = (await call<{ taskId: string; wakes: boolean }[]>("events.unread")).find((e) => e.taskId === news.id);
+	check("a quiet event is unread without needing you", (await unreadOf(news.id)) === 1 && quietOne?.wakes === false);
+	await call("tasks.setState", { id: news.id, state: "done" });
+
 	// GitLab, against the stand-in: connect, bind a merge request from its link, and only what is new becomes an event.
 	const demo = await call<T>("tasks.create", { title: "Demo integrations" });
 	const badLab = await call<{ ok: boolean; sentence: string }>("gitlab.test", { address: origin, token: "glpat-wrong" });
@@ -605,5 +633,17 @@ try {
 } finally {
 	child.stdin.end();
 	await new Promise((resolve) => child.on("exit", resolve));
+
+	// The marks are in the store, so they outlive the core.
+	const reopened = new Store(join(dataDir, "vision.sqlite"));
+	check("unread survives reopening the store", reopened.listTasks().some((t) => t.title === "Unread marks" && t.unread === 1) && reopened.getTask("T-1")?.unread === 0);
+	reopened.close();
+	// A store from before marks were kept: its tasks start read.
+	const older = new DatabaseSync(join(dataDir, "vision.sqlite"));
+	older.exec("DROP TABLE seen");
+	older.close();
+	const upgraded = new Store(join(dataDir, "vision.sqlite"));
+	check("tasks from before the marks start read", upgraded.listTasks().every((t) => t.unread === 0));
+	upgraded.close();
 	rmSync(dataDir, { recursive: true, force: true });
 }

@@ -44,6 +44,13 @@ dashes. The kernel does not keep a list of kinds: any extension may use any kind
 kind, `you`, `vision`, or an extension's id. The app picks the glyph from `source`. `detail` is null, or a JSON object an
 extension defines: the kernel stores it and hands it back without reading it.
 
+**Unread.** The store keeps, per task, the newest event the engineer has seen. An event is *from outside* when its
+`source` is not `you` or `vision` and its `who` is not `You` (or `You · …`, which is how extensions write what the
+engineer did on a service). A task's `unread` counts the outside events after its mark. A new task starts at nothing
+seen; a task from before marks were kept starts with everything seen. The app moves the mark with `tasks.markSeen` while
+the task's flow is on screen. An event written with `wake` is remembered as one that needs the engineer, whether or not
+the task was already waiting.
+
 **Routing.** An event that arrives for a thing (`gitlab !482`) is written into every task that binds that thing. An
 event may wake a task: a task in `later` or `done` moves back to `waiting`.
 
@@ -86,7 +93,7 @@ extension. `extensions.list` reports each extension with its `error`, methods, w
 ```
 ~/.vision/
   config.json                the app's settings: AI connection in use, onboarding, the notch (no keys)
-  vision.sqlite              tasks, bindings, events, asks
+  vision.sqlite              tasks, bindings, events, asks, what has been seen
   extensions/                your extensions (see extensions.md)
   extension-data/<id>/       one folder per extension, for its own files
     assistant/durable.sqlite the chat assistant's Pi Durable store
@@ -107,7 +114,7 @@ concurrently and each reply carries its request's `id`.
 | `ping` | | `{ ok, dataDir }` |
 | `extensions.list` | | `[{ id, origin, error, methods, webhooks, sources }]` |
 | `sources.list` | | `[{ id, label, on, detail }]`, one per registered source |
-| `tasks.list` | | Task summaries, newest change first |
+| `tasks.list` | | Task summaries (each with its `unread` count), newest change first |
 | `tasks.get` | `id` | The task with its `flow` |
 | `tasks.create` | `title`, `state?` | The new task |
 | `tasks.setState` | `id`, `state` | The task |
@@ -115,7 +122,9 @@ concurrently and each reply carries its request's `id`.
 | `tasks.unbind` | `id`, `kind`, `ref` | The task |
 | `tasks.addEvent` | `id`, `kind`, `source`, `who`, `text`, `note?`, `wake?` | The task |
 | `tasks.settleAsk` | `id`, `ask` (the ask's number) | The task. Settles one ask by hand: "Done" or "Not needed". |
-| `events.recent` | `limit?` | The newest events across all tasks |
+| `events.recent` | `limit?` | The newest events across all tasks, each with `taskId` and `unread` |
+| `events.unread` | `after?` | Unread events from outside with an id above `after`, oldest first, each with `taskId` and `wakes` |
+| `tasks.markSeen` | `id`, `upTo?` | Marks the flow seen up to the event `upTo`, or all of it. The mark only moves forward. The task |
 | `sessions.list` | | Every session from every provider, each with its `taskId` |
 
 `dev.seed` (in `main.ts`) fills an empty store with sample tasks. It refuses a store that already has tasks.
@@ -150,7 +159,7 @@ concurrently and each reply carries its request's `id`.
 
 | Method | Params | When |
 |---|---|---|
-| `tasks.changed` | `{ id }` (`null` when many changed) | A task was created, bound, unbound, changed state, got an event, or an ask on it changed. |
+| `tasks.changed` | `{ id }` (`null` when many changed) | A task was created, bound, unbound, changed state, got an event, had an ask on it change, or had unread events marked seen. |
 | `sessions.changed` | the session list | The set of sessions, or any session's state, changed. Checked every 5 seconds. |
 | `pi.changed` | `{}` | A pi session connected, left, was renamed or sent a message. |
 

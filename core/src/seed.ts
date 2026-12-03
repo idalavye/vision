@@ -139,5 +139,7 @@ export function seedSample(store: Store): void {
 			const at = new Date(Date.now() - minutes * 60_000).toISOString();
 			store.asks.open(task.id, source, { key: `sample:${index}`, source, text, detail, at });
 		}
+		// Sample history is where things stand, not news.
+		store.markSeen(task.id);
 	}
 }

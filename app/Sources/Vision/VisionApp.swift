@@ -11,6 +11,7 @@ struct VisionApp: App {
         WindowGroup("Vision", id: "main") {
             RootView()
                 .environment(AppModel.shared)
+                .modifier(LendsWindowOpener())
                 .frame(minWidth: 760, minHeight: 560)
                 .task { await AppModel.shared.start() }
         }
@@ -46,6 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { await Snapshotter.run(to: folder) }
             return
         }
+        SystemNotifications.listen()
         // Run from `swift run` there is no bundle, so ask to be a regular, foreground app.
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)

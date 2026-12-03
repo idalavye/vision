@@ -73,11 +73,13 @@ export class Kernel {
 		void this.emit("task.changed", { id });
 	}
 
-	private addEvent(id: string, event: NewEvent, source: string, options: EventOptions = {}, ref?: string): Task | undefined {
+	private addEvent(id: string, event: NewEvent, source: string, options: EventOptions & { needsYou?: boolean } = {}, ref?: string): Task | undefined {
 		const before = this.store.getTask(id);
 		if (!before) return undefined;
 		let task = this.store.addEvent(id, { ...event, source: event.source ?? source }) as Task;
 		const written = task.flow[task.flow.length - 1];
+		// Remembered as one that needs the engineer even when an ask, not the event, is what wakes the task.
+		if (written && (options.wake === true || options.needsYou === true)) this.store.rememberWake(written.id);
 		if (written && options.wake === true) task = this.lookAt(id, written, ref);
 		this.rpc.notify("tasks.changed", { id });
 		if (written) void this.emit("task.event", { task, event: written, woke: before.state !== "waiting" && task.state === "waiting" });
@@ -114,8 +116,9 @@ export class Kernel {
 		});
 	}
 
-	private wakes(extension: string, options: EventOptions | undefined): EventOptions {
-		return this.asking.has(extension) ? { ...options, wake: false } : (options ?? {});
+	private wakes(extension: string, options: EventOptions | undefined): EventOptions & { needsYou?: boolean } {
+		const needsYou = options?.wake === true;
+		return this.asking.has(extension) ? { ...options, wake: false, needsYou } : { ...options, needsYou };
 	}
 
 	// --- The kernel's own RPC methods ---
@@ -197,6 +200,14 @@ export class Kernel {
 			return store.getTask(id);
 		});
 		own("events.recent", (p) => store.recentEvents(typeof p.limit === "number" ? p.limit : 20));
+		own("events.unread", (p) => store.unreadEvents(typeof p.after === "number" ? p.after : 0));
+		own("tasks.markSeen", (p) => {
+			const id = str(p, "id");
+			found(store.getTask(id), id);
+			// Reading changes no task, so only the app hears of it, and only when something was unread.
+			if (store.markSeen(id, typeof p.upTo === "number" ? p.upTo : undefined)) this.rpc.notify("tasks.changed", { id });
+			return store.getTask(id);
+		});
 		own("sessions.list", () => this.sessions());
 	}
 
