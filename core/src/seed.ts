@@ -1,3 +1,4 @@
+import type { NewAsk } from "./kernel/asks.js";
 import type { Binding, EventSource, Store, TaskState } from "./kernel/store.js";
 
 interface Sample {
@@ -5,6 +6,8 @@ interface Sample {
 	state: TaskState;
 	bindings: [Binding["kind"], string, string][];
 	flow: [kind: string, source: EventSource, who: string, text: string, note?: string][];
+	/** What the task waits on you for, and how many minutes ago it started to. */
+	asks?: [minutes: number, source: EventSource, text: string, detail: NonNullable<NewAsk["detail"]>][];
 }
 
 /** The sample tasks from the mockups, for trying the app before Jira, GitLab and Slack are connected. */
@@ -62,6 +65,14 @@ const SAMPLES: Sample[] = [
 			["Status", "jira", "Jira", "PAY-1312 moved to In Review. You are the reviewer."],
 			["Reply", "gitlab", "Deniz", "Replied on 2 threads and pushed a3f9c1e."],
 		],
+		asks: [
+			[
+				95,
+				"gitlab",
+				"Reply to Deniz on `refund/capture.go:141`",
+				{ ref: "!482", discussion: "d1", excerpt: "Guarded the nil capture in a3f9c1e. Can you take another look?" },
+			],
+		],
 	},
 	{
 		title: "Webhook dispatcher retries",
@@ -86,6 +97,16 @@ const SAMPLES: Sample[] = [
 			],
 			["Mention", "slack", "Selin · #payments-eng", "“@you can you confirm !476 is safe to revert?”"],
 		],
+		asks: [
+			[52, "gitlab", "Pipeline failed on !476", { ref: "!476" }],
+			[
+				31,
+				"gitlab",
+				"Reply to Elif on `dispatcher/retry.go:57`",
+				{ ref: "!473", discussion: "d2", excerpt: "Should a 429 count against the retry budget, or wait for Retry-After first?" },
+			],
+			[8, "slack", "Answer Selin in #payments-eng", { ref: "#payments-eng", excerpt: "@you can you confirm !476 is safe to revert?" }],
+		],
 	},
 ];
 
@@ -94,7 +115,11 @@ export function seedSample(store: Store): void {
 		const task = store.createTask(sample.title, sample.state);
 		for (const [kind, ref, label] of sample.bindings) store.bind(task.id, { kind, ref, label });
 		for (const [kind, source, who, text, note] of sample.flow) store.addEvent(task.id, { kind, source, who, text, note: note ?? null });
-		// addEvent keeps the state; restore the sample's own.
-		store.setState(task.id, sample.state);
+		// addEvent keeps the state; restore the sample's own. A sample with asks waits because of them.
+		store.setState(task.id, sample.asks ? "later" : sample.state);
+		for (const [index, [minutes, source, text, detail]] of (sample.asks ?? []).entries()) {
+			const at = new Date(Date.now() - minutes * 60_000).toISOString();
+			store.asks.open(task.id, source, { key: `sample:${index}`, source, text, detail, at });
+		}
 	}
 }

@@ -80,10 +80,46 @@ const reached = vision.deliver(
 
 It returns the ids of the tasks it reached, which is an empty list when no task binds the thing. `wake: true` moves a
 parked task back to "waiting on you"; use it for things that need the engineer and leave it off for things that only
-inform.
+inform. The engineer sees it as an ask, "Look at: …", and settles it by hand. If you can tell when the thing is done,
+open asks of your own instead.
 
 An event is `{ kind, who, text, note?, source?, at? }`. `source` defaults to the binding kind for `deliver` and to the
 extension's id for `tasks.addEvent`. `at` is ISO 8601 and defaults to now.
+
+### `vision.asks`
+
+An ask says what a task is waiting on the engineer for. [kernel.md](kernel.md) has how asks move a task.
+
+| Call | What it does |
+|---|---|
+| `open(taskId, ask)` | Opens an ask, or refreshes the one with this key |
+| `settle(taskId, key)` | The thing is done |
+| `replaceWake()` | You open your own asks: from now on `wake` on your events does nothing |
+
+```ts
+vision.asks.replaceWake(); // once, while loading
+
+for (const taskId of vision.tasks.boundTo("github", "owner/name")) {
+	if (pull.reviewRequested) {
+		vision.asks.open(taskId, {
+			key: `review:${pull.number}`,
+			text: `Review #${pull.number} for ${pull.author}`,
+			mark: pull.headSha,
+			source: "github",
+			detail: { ref: "owner/name", excerpt: pull.title },
+		});
+	} else vision.asks.settle(taskId, `review:${pull.number}`);
+}
+```
+
+- `key` is yours and stable. Calling `open` on every poll is safe and does not duplicate anything.
+- `text` is one plain sentence: what is expected and where. Backticks mark a file and line.
+- `mark` says which occurrence this is. Give it something that changes when there is something new, or an ask the
+  engineer settled by hand never comes back.
+- `at` is since when (ISO 8601, default now). `source` picks the glyph and defaults to your id.
+- `detail.ref` should be the binding's ref: unbinding it then settles the ask, when `source` is the binding's kind.
+- Work asks out from how things stand now, not from what just happened, so a missed poll corrects itself. Do not open
+  one from old state on a task that is `done`: it would bring the task back.
 
 ### `vision.on(event, handler)`
 
@@ -224,8 +260,8 @@ Each is an ordinary extension and a reference for writing your own.
 | `sessions` | `core/src/extensions/sessions/` | pi's sessions, read from `~/.pi/agent/sessions` |
 | `assistant` | `core/src/extensions/assistant/` | The chat assistant on Pi Durable, and the AI connection methods |
 | `webhooks` | `core/src/extensions/webhooks.ts` | A token-protected endpoint that writes into a task's flow |
-| `gitlab` | `core/src/extensions/gitlab/` | Comments, approvals, commits and pipelines on the merge requests your tasks bind |
-| `slack` | `core/src/extensions/slack/` | Threads a task follows always, and channels it follows when a message is related |
+| `gitlab` | `core/src/extensions/gitlab/` | Comments, approvals, commits and pipelines on the merge requests your tasks bind, and asks for unanswered threads and failed pipelines |
+| `slack` | `core/src/extensions/slack/` | Threads a task follows always, channels it follows when a message is related, and asks for both |
 
 `gitlab` and `slack` are the pattern for a service that has to be asked: a token handed over by the app and kept in
 memory, a poll on a timer, a note of what was last seen so only what is new becomes an event, and a `resolve` method

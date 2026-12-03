@@ -56,6 +56,10 @@ struct VTask: Codable, Identifiable, Hashable, Sendable {
     var updatedAt: String
     var bindings: [Binding]
     var flow: [FlowEvent]?
+    /// What the task is waiting on you for, the oldest first.
+    var asks: [Ask]?
+    /// "you" or "asks": who put it in waiting, when that is known.
+    var waitingBy: String?
 }
 
 struct AgentSession: Codable, Identifiable, Hashable, Sendable {

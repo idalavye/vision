@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import type { VisionAPI } from "../../api.js";
+import { syncAsks } from "./asks.js";
 import { clip, loadJson, message, param, saveJson, serviceAddress } from "../shared.js";
 
 /**
@@ -31,13 +32,13 @@ interface Seen {
 	state: string;
 }
 
-interface MergeRequest {
+export interface MergeRequest {
 	iid: number;
 	title: string;
 	state: string;
 	draft?: boolean;
 	web_url?: string;
-	head_pipeline?: { status?: string } | null;
+	head_pipeline?: { id?: number; status?: string } | null;
 	merged_by?: { name?: string } | null;
 }
 
@@ -53,7 +54,7 @@ interface Note {
 	position?: { new_path?: string; old_path?: string; new_line?: number | null; old_line?: number | null } | null;
 }
 
-interface Discussion {
+export interface Discussion {
 	id: string;
 	individual_note: boolean;
 	notes: Note[];
@@ -126,6 +127,8 @@ export default function gitlab(vision: VisionAPI): void {
 	let lastError = "";
 	let followed = 0;
 	let busy = false;
+	// What needs the engineer here is said as asks (./asks.ts), and those move the task.
+	vision.asks.replaceWake();
 
 	/** One request. `send` makes it a write: the three review actions are the only callers that pass it. */
 	async function call<T>(conn: { address: string; token: string }, path: string, send?: { method: "POST" | "PUT"; body?: unknown }): Promise<T> {
@@ -229,6 +232,16 @@ export default function gitlab(vision: VisionAPI): void {
 					if (entry.label !== label) vision.tasks.bind(entry.task, { kind: "gitlab", ref, label });
 				}
 				followed += 1;
+
+				// --- Asks: what this merge request needs from the engineer now. ---
+				await syncAsks(vision, {
+					ref,
+					mr,
+					me: conn.user.id,
+					taskIds: tasks.map((entry) => entry.task),
+					seen,
+					read: (page) => call<Discussion[]>(conn, `${mrPath(parsed.project, parsed.iid)}/discussions?per_page=100&page=${page}`),
+				});
 				} catch (error) {
 					problems.push(message(error));
 				}
@@ -372,6 +385,7 @@ export default function gitlab(vision: VisionAPI): void {
 		const discussion = param(p, "discussion");
 		if (!discussion) throw new Error('"discussion" is missing.');
 		await call(conn, `${mrPath(project, iid)}/discussions/${encodeURIComponent(discussion)}?resolved=${p.resolved === false ? "false" : "true"}`, { method: "PUT" });
+		await poll().catch(() => undefined);
 		return threads(ref);
 	});
 	vision.registerMethod("gitlab.approve", async (p) => {

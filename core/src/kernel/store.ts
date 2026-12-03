@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { type Ask, Asks } from "./asks.js";
 
 export type TaskState = "waiting" | "later" | "done";
 /** What kind of thing is bound: "jira", "gitlab", "slack", "session", or whatever an extension brings ("github"). */
@@ -35,6 +36,10 @@ export interface TaskSummary {
 	createdAt: string;
 	updatedAt: string;
 	bindings: Binding[];
+	/** What the task is waiting on the engineer for: its open asks, the oldest first. */
+	asks: Ask[];
+	/** Who put it in "waiting on you". Null in another state, or when that was never recorded. */
+	waitingBy: "you" | "asks" | null;
 }
 
 export interface Task extends TaskSummary {
@@ -83,12 +88,14 @@ CREATE INDEX IF NOT EXISTS events_by_task ON events (task_id, id);
 /** Vision's own state: tasks, what is bound to each, and the events that flowed into it. */
 export class Store {
 	private readonly db: DatabaseSync;
+	readonly asks: Asks;
 
 	constructor(file: string) {
 		if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true });
 		this.db = new DatabaseSync(file);
 		this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
 		this.db.exec(SCHEMA);
+		this.asks = new Asks(this.db);
 	}
 
 	close(): void {
@@ -118,6 +125,8 @@ export class Store {
 			createdAt: row.created_at,
 			updatedAt: row.updated_at,
 			bindings: this.bindingsOf(row.id),
+			asks: this.asks.openOf(row.id),
+			waitingBy: row.state === "waiting" ? this.asks.waitingBy(row.id) : null,
 		};
 	}
 
@@ -143,6 +152,7 @@ export class Store {
 			this.db
 				.prepare("INSERT INTO tasks (id, title, state, last, created_at, updated_at) VALUES (?, ?, ?, '', ?, ?)")
 				.run(id, title, state, now, now);
+			this.asks.moved(id, state);
 			this.db.exec("COMMIT");
 			return this.getTask(id) as Task;
 		} catch (error) {
@@ -152,7 +162,8 @@ export class Store {
 	}
 
 	setState(id: string, state: TaskState): Task | undefined {
-		this.db.prepare("UPDATE tasks SET state = ?, updated_at = ? WHERE id = ?").run(state, new Date().toISOString(), id);
+		const set = this.db.prepare("UPDATE tasks SET state = ?, updated_at = ? WHERE id = ?").run(state, new Date().toISOString(), id);
+		if (set.changes) this.asks.moved(id, state);
 		return this.getTask(id);
 	}
 
@@ -168,6 +179,7 @@ export class Store {
 
 	unbind(id: string, kind: BindingKind, ref: string): Task | undefined {
 		this.db.prepare("DELETE FROM bindings WHERE task_id = ? AND kind = ? AND ref = ?").run(id, kind, ref);
+		this.asks.unbound(id, kind, ref);
 		return this.getTask(id);
 	}
 

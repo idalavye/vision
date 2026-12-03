@@ -307,9 +307,10 @@ final class AppModel {
 
     // MARK: - Review
 
-    func openReview(task: String, ref: String) async {
+    /// `discussion` selects that thread; without it, the first that needs a reply.
+    func openReview(task: String, ref: String, discussion: String? = nil) async {
         review = nil
-        reviewThread = nil
+        reviewThread = discussion
         reviewProblem = nil
         route = .review(task, ref)
         await reloadReview()
@@ -463,6 +464,11 @@ final class AppModel {
 
     func setState(_ id: String, _ state: TaskState) async {
         await run { core in let _: VTask = try await core.call("tasks.setState", ["id": .string(id), "state": .string(state.rawValue)]) }
+    }
+
+    /// "Done" or "Not needed" on something the task was waiting on you for.
+    func settleAsk(_ task: String, _ ask: Int) async {
+        await run { core in let _: VTask = try await core.call("tasks.settleAsk", ["id": .string(task), "ask": .int(ask)]) }
     }
 
     func bind(_ id: String, kind: BindingKind, ref: String, label: String) async {
