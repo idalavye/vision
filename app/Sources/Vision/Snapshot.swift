@@ -14,7 +14,7 @@ enum Snapshotter {
     /// Call before anything starts the core: a snapshot run gets its own throwaway data folder (it seeds sample tasks,
     /// so never the real one), any free port for webhooks, and settings that stay in memory.
     static func isolate() {
-        guard folder != nil || iconFolder != nil else { return }
+        guard folder != nil || iconFolder != nil || installerArtFolder != nil else { return }
         Settings.ephemeral = true
         setenv("VISION_DATA_DIR", scratch.path, 1)
         setenv("VISION_HOOKS_PORT", "0", 1)
@@ -138,11 +138,14 @@ enum Snapshotter {
         return URL(fileURLWithPath: arguments[flag + 1])
     }
 
-    static func writeIcon(to folder: URL) {
+    static func writeIcon(to folder: URL) { writeIconset(AppIconArt(), to: folder) }
+
+    /// A drawing on the app icon's canvas, at every size `iconutil` takes.
+    static func writeIconset(_ art: some View, to folder: URL) {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for (points, scale) in [(16, 1), (16, 2), (32, 1), (32, 2), (128, 1), (128, 2), (256, 1), (256, 2), (512, 1), (512, 2)] {
             let pixels = CGFloat(points * scale)
-            let renderer = ImageRenderer(content: AppIconArt())
+            let renderer = ImageRenderer(content: art)
             renderer.scale = pixels / AppIconArt.canvas
             guard let image = renderer.cgImage else { continue }
             let name = "icon_\(points)x\(points)\(scale == 2 ? "@2x" : "").png"
