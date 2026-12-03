@@ -77,6 +77,17 @@ Sertifika olmadan, ad-hoc imzayla aynı paketi üretir ve dosyaların durduğu k
 
 Uygulama ikonu `app/Resources/AppIcon.icns` dosyasıdır ve uygulamanın kendi çizdiği işaretten üretilir. Çizimi değiştirirsen `app/scripts/make-icon.sh` ile yeniden üret ve commit et.
 
+### Disk imajının görünümü
+
+`package.sh`, dmg'yi `app/scripts/make-dmg.sh` ile yapar: diskin kendi ikonu olur ve açılan pencere sabit boyutlu, çizilmiş arka planlıdır; solda Vision, sağda Applications durur.
+
+- Arka plan ve disk ikonu `app/Resources/installer/` içindedir; ikisini de uygulama çizer (`app/Sources/Vision/InstallerArt.swift`). Çizimi değiştirirsen `app/scripts/make-installer-art.sh` ile yeniden üret ve commit et. Onaya göstermek için PNG kopyaları `docs/images/installer/` altına yazılır; `window.png` ise gerçek Finder penceresinin elle alınmış görüntüsüdür.
+- Pencere düzenini (`.DS_Store`) `app/scripts/dmg/layout.py` doğrudan yazar. Finder'a AppleScript ile komut verilmez: GitHub runner'ında ekran başında kimse ve otomasyon izni yoktur. Ek bir araç da kurulmaz; betik yalnızca Xcode ile gelen `/usr/bin/python3`'ün standart kütüphanesini kullanır, o yüzden iş akışında ek adım yoktur.
+- İkon konumları hem `layout.py`'de hem `InstallerArt.swift`'te yazılıdır; birini değiştirirsen ötekini de değiştir.
+- Düzeni değiştirdikten sonra paketi derle, dmg'yi aç ve pencereye bak. `.DS_Store` biçimi Apple'ın belgelediği bir biçim değildir; yeni bir macOS sürümünde de bir kez gözle kontrol et.
+- Adımlardan biri başarısız olursa paketleme durur; süssüz bir dmg'ye düşülmez.
+- `.dmg` dosyasının kendisine ikon verilmez: o ikon dosyanın verisinde değil macOS'a özgü ek bilgilerinde durur ve releases sayfasından indirirken kaybolur.
+
 ## 7. Sorun giderme
 
 - **Koruma adımı başarısız:** ya etiket `core/package.json` sürümüyle uyuşmuyor ya da bir secret eksik; hangisi olduğunu adıyla yazar.

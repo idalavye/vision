@@ -86,12 +86,7 @@ fi
 
 say "making $NAME.zip and $NAME.dmg"
 ditto -c -k --keepParent "$APP" "$OUT/$NAME.zip"
-STAGE="$OUT/dmg"
-mkdir "$STAGE"
-cp -R "$APP" "$STAGE/Vision.app"
-ln -s /Applications "$STAGE/Applications"
-hdiutil create -volname "Vision $VERSION" -srcfolder "$STAGE" -ov -format UDZO -imagekey zlib-level=9 "$OUT/$NAME.dmg" >&2
-rm -rf "$STAGE"
+app/scripts/make-dmg.sh "$APP" "Vision $VERSION" "$OUT/$NAME.dmg"
 if [ "$IDENTITY" != "-" ]; then codesign --force --timestamp --sign "$IDENTITY" "$OUT/$NAME.dmg" >&2; fi
 if [ "${VISION_NOTARIZE:-0}" = "1" ]; then
 	say "notarizing the disk image"

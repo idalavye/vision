@@ -30,6 +30,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
             return
         }
+        if let folder = Snapshotter.installerArtFolder {
+            Snapshotter.writeInstallerArt(to: folder)
+            NSApp.terminate(nil)
+            return
+        }
         if let folder = Snapshotter.folder {
             NSApp.setActivationPolicy(.accessory)
             NSApp.windows.forEach { $0.orderOut(nil) }
