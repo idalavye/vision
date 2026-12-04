@@ -8,6 +8,7 @@ short `- ` line per change. `scripts/bump-version.mjs` turns Unreleased into the
 
 ## Unreleased
 
+- Setup and Settings have a Permissions section: what macOS has to allow, what you lose without it, and a button to fix it.
 - Fixed: typing J or K in a review reply no longer jumps to another thread. Escape leaves the reply box.
 - In a merge request review, say a thread needs no reply, or send a 👍 and move on.
 - Split a task into pieces: each runs pi in its own git worktree, and you start, merge or discard it with a button.

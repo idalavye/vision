@@ -580,6 +580,7 @@ struct OnboardingView: View {
                 case 1: welcome
                 case 2: connect
                 case 3: tools
+                case 4: PermissionsStep()
                 default: ready
                 }
             }
@@ -700,13 +701,13 @@ struct OnboardingView: View {
     private var footer: some View {
         HStack(spacing: 8) {
             HStack(spacing: 4) {
-                ForEach(1...4, id: \.self) { index in
+                ForEach(1...5, id: \.self) { index in
                     Circle().fill(index <= step ? P.primary : P.border).frame(width: 6, height: 6)
                 }
             }
             .accessibilityElement()
-            .accessibilityLabel("Step \(step) of 4")
-            Text("\(step) of 4").font(.system(size: 12, weight: .semibold)).foregroundStyle(P.textSecondary)
+            .accessibilityLabel("Step \(step) of 5")
+            Text("\(step) of 5").font(.system(size: 12, weight: .semibold)).foregroundStyle(P.textSecondary)
             Spacer()
             if step > 1 { Button("Back") { go(step - 1) }.buttonStyle(QuietButtonStyle()) }
             switch step {
@@ -722,8 +723,8 @@ struct OnboardingView: View {
                 } else {
                     Button("Skip for now") { go(3) }.buttonStyle(ActionButtonStyle())
                 }
-            case 3:
-                Button("Continue") { go(4) }.buttonStyle(ActionButtonStyle(primary: true))
+            case 3, 4:
+                Button("Continue") { go(step + 1) }.buttonStyle(ActionButtonStyle(primary: true))
             default:
                 Button("Open Vision") { model.finishOnboarding() }.buttonStyle(ActionButtonStyle(primary: true))
             }
@@ -838,6 +839,7 @@ struct SetupView: View {
                         SwitchRow(title: "Nudge me inside a chat", hint: "Not built yet.", isOn: .constant(false), enabled: false)
                     }
                 }
+                PermissionsBlock()
                 SettingsBlock(title: "Updates") { UpdateRows() }
                 SettingsBlock(title: "General") {
                     VStack(spacing: 0) {

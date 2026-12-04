@@ -1,7 +1,8 @@
 # Open Vision at login
 
 Settings → General → "Open Vision at login" adds the released app to your macOS login items
-(`SMAppService.mainApp`). It is off until you turn it on.
+(`SMAppService.mainApp`). It is off until you turn it on. The [Permissions](permissions.md) step of first-run setup
+offers it too.
 
 ## What the switch shows
 
