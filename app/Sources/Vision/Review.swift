@@ -147,7 +147,8 @@ struct ReviewView: View {
             .onKeyPress { press in
                 // A press reaches here from the reply box too. While you are typing, J and K are letters, and Escape
                 // leaves the box so that they move again.
-                if Self.keyboard()?.firstResponder is NSText {
+                // Only a box you can type in: text you selected to copy does not take the keys.
+                if (Self.keyboard()?.firstResponder as? NSText)?.isEditable == true {
                     guard press.key == .escape else { return .ignored }
                     keys = true
                     return .handled
@@ -215,7 +216,7 @@ private struct ThreadRow: View {
 
     private var preview: String {
         guard let last = thread.notes.last else { return "" }
-        return "\(last.who): \(last.body.replacingOccurrences(of: "\n", with: " "))"
+        return "\(last.who): \(Markdown.preview(last.body))"
     }
 
     var body: some View {
@@ -453,8 +454,9 @@ private struct NoteView: View {
                     Text(note.who).font(.system(size: 13, weight: .semibold))
                     if !note.at.isEmpty { Text("· \(Rel.ago(note.at))").font(.vMeta).foregroundStyle(P.textSecondary) }
                 }
-                Text(Rich.text(note.body)).font(.system(size: 14)).lineSpacing(4).textSelection(.enabled)
+                MarkdownText(source: note.body)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

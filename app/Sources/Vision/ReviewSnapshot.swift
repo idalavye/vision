@@ -25,8 +25,9 @@ extension Snapshotter {
         }
         func settle() async { try? await Task.sleep(for: .milliseconds(600)) }
         await settle()
-        func find<V: NSView>(_ type: V.Type, in view: NSView) -> V? {
-            (view as? V) ?? view.subviews.lazy.compactMap { find(type, in: $0) }.first
+        // The reply box: the notes above it are text views too, which cannot be typed in.
+        func find(in view: NSView) -> NSTextView? {
+            (view as? NSTextView).flatMap { $0.isEditable ? $0 : nil } ?? view.subviews.lazy.compactMap { find(in: $0) }.first
         }
         func press(_ key: String, _ code: UInt16) {
             guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
@@ -40,7 +41,7 @@ extension Snapshotter {
         await settle()
         check(model.reviewThread == threads[1].id, "K moves back")
 
-        guard let editor = find(NSTextView.self, in: host), window.makeFirstResponder(editor) else {
+        guard let editor = find(in: host), window.makeFirstResponder(editor) else {
             check(false, "the reply box could not be focused")
             return
         }

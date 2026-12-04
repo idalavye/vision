@@ -364,7 +364,7 @@ private struct PieceRow: View {
                 Text(piece.state).font(.vMeta).foregroundStyle(P.textSecondary)
             }
             if piece.state == "drafted" {
-                Text(piece.brief).font(.vBody).foregroundStyle(P.textSecondary).lineLimit(3).textSelection(.enabled)
+                Text(Markdown.preview(piece.brief)).font(.vBody).foregroundStyle(P.textSecondary).lineLimit(3).textSelection(.enabled)
             }
             if !piece.gitLine.isEmpty && piece.state != "discarded" {
                 Text(piece.gitLine).font(.system(size: 11, design: .monospaced)).foregroundStyle(P.textSecondary).textSelection(.enabled)
@@ -377,7 +377,7 @@ private struct PieceRow: View {
                 .foregroundStyle(P.textSecondary)
             }
             if !piece.said.isEmpty && (piece.state == "finished" || piece.state == "failed") {
-                Text("“\(piece.said)”").font(.vBody).foregroundStyle(P.textSecondary).lineLimit(4).textSelection(.enabled)
+                Text("“\(Markdown.preview(piece.said))”").font(.vBody).foregroundStyle(P.textSecondary).lineLimit(4).textSelection(.enabled)
             }
             if !piece.conflicts.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {

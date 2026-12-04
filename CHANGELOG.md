@@ -10,6 +10,7 @@ short `- ` line per change. `scripts/bump-version.mjs` turns Unreleased into the
 
 - The assistant can start a task when you ask, bound to its Jira issue or merge request.
 - Fixed: times such as "now" and "5m" keep up with the clock instead of standing still until something else changes.
+- Comments, chat answers and release notes are shown as formatted text: headings, lists, tables, code you can copy, and the folded sections bots send. Pictures are never loaded, and links open only when you click them.
 
 ## 0.3.0 - 2026-12-04
 

@@ -238,12 +238,17 @@ enum Rich {
     /// Sets task ids, issue keys and merge request references in mono on the primary tint, as the mockups do.
     static func text(_ string: String, size: CGFloat = 14) -> AttributedString {
         var output = AttributedString(string)
-        for match in string.matches(of: /[A-Z][A-Z0-9]*-\d+|!\d+/) {
-            guard let range = Range(match.range, in: output) else { continue }
+        for found in references(in: string) {
+            guard let range = Range(found, in: output) else { continue }
             output[range].font = .system(size: size - 2, weight: .semibold, design: .monospaced)
             output[range].backgroundColor = P.primaryLight
         }
         return output
+    }
+
+    /// Where the task ids, issue keys and merge request references are.
+    static func references(in string: String) -> [Range<String.Index>] {
+        string.matches(of: /[A-Z][A-Z0-9]*-\d+|!\d+/).map(\.range)
     }
 
     static func count(_ number: Int) -> String {
