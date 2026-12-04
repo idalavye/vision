@@ -131,12 +131,90 @@ struct Composer: View {
     var large = false
     var autofocus = false
     var onSend: (String, [Attachment]) -> Void
-    @State private var text = ""
+    @State private var text = Snapshotter.draft
     @State private var attached = Attached(images: Snapshotter.attachments)
     @State private var dropping = false
+    @State private var slash = SlashState()
+    /// How far down the window the box begins.
+    @State private var top: CGFloat = 0
     @FocusState private var focused: Bool
 
+    /// The list above the box: for a command being typed, or the models when the model's name was clicked.
+    private var menu: SlashMenu? {
+        if slash.overDraft { return SlashMenu.models("", model) }
+        return slash.dismissed ? nil : SlashCommand.menu(for: text, model)
+    }
+
+    private func choose(_ row: SlashRow) {
+        switch row.choice {
+        case .write(let written):
+            text = written
+            slash.caret += 1
+        case .run(let action):
+            // Opened over a message being written, the list leaves it alone.
+            if slash.overDraft { slash.overDraft = false } else { text = "" }
+            slash.problem = nil
+            Task { slash.problem = await action(model) }
+        }
+        focused = true
+    }
+
+    private func take(_ key: SlashKeys.Key) -> Bool {
+        guard let menu else {
+            // Return on a command whose list was closed brings the list back: the command is never sent.
+            guard key == .enter, SlashCommand.isCommand(text) else { return false }
+            slash.dismissed = false
+            return true
+        }
+        let rows = menu.rows
+        let at = rows.firstIndex { $0.id == menu.highlighted(slash.picked)?.id }
+        switch key {
+        case .up, .down:
+            if let at { slash.picked = rows[min(max(at + (key == .up ? -1 : 1), 0), rows.count - 1)].id }
+        case .enter:
+            if let at { choose(rows[at]) }
+        case .escape:
+            closeMenu()
+        }
+        return true
+    }
+
+    private func closeMenu() {
+        // What a click wrote into an empty box goes with the list; what you typed stays.
+        if slash.openedByClick { text = "" }
+        slash.dismissed = !slash.overDraft
+        slash.overDraft = false
+        slash.openedByClick = false
+    }
+
+    private func toggleModels() {
+        if menu?.id == "model" { return closeMenu() }
+        slash.picked = nil
+        if text.isEmpty {
+            slash.openedByClick = true
+            text = "/model "
+        } else if SlashCommand.menu(for: text, model)?.id == "model" {
+            slash.dismissed = false
+        } else {
+            slash.overDraft = true
+        }
+        focused = true
+        slash.caret += 1
+    }
+
     private func send() {
+        // A command is never sent to the assistant.
+        if !slash.overDraft {
+            if let menu {
+                if let row = menu.highlighted(slash.picked) { choose(row) }
+                return
+            }
+            if SlashCommand.isCommand(text) {
+                slash.dismissed = false
+                return
+            }
+        }
+        slash.overDraft = false
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let images = attached.images
         guard !trimmed.isEmpty || !images.isEmpty else { return }
@@ -171,13 +249,22 @@ struct Composer: View {
                 .accessibilityLabel("Send")
             }
             HStack {
-                if let problem = attached.problem {
+                if let problem = attached.problem ?? slash.problem {
                     Text(problem).foregroundStyle(P.caution)
                 } else {
-                    Text(dropping ? "Drop to attach" : hint)
+                    Text(dropping ? "Drop to attach" : menu == nil ? hint : "Up and Down to move, Return to choose, Esc to close")
                 }
                 Spacer()
-                Text(model.modelName ?? "no model set").font(.system(size: 11, weight: .semibold, design: .monospaced))
+                Button(action: toggleModels) {
+                    Text(model.modelName ?? "no model set")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Model: \(model.modelName ?? "not set"). Change it")
+                .help("Change the model. You can also type /model.")
             }
             .font(.system(size: 11))
             .foregroundStyle(P.textSecondary)
@@ -189,9 +276,45 @@ struct Composer: View {
         .background(P.bg, in: RoundedRectangle(cornerRadius: large ? 20 : P.Radius.xl))
         .overlay(RoundedRectangle(cornerRadius: large ? 20 : P.Radius.xl).strokeBorder(focused || dropping ? P.primary : P.border, lineWidth: dropping ? 2 : 1))
         .overlay(ImageIntake(attached: $attached, targeted: $dropping))
+        .overlay(SlashKeys(caret: slash.caret, text: text, take: take))
         .shadow(color: focused ? P.primary.opacity(0.18) : .black.opacity(0.12), radius: focused ? (large ? 12 : 7) : 6, y: 4)
         .animation(.easeOut(duration: 0.2), value: focused)
+        // Above the box, outside its own height, so nothing moves when it comes and goes.
+        .overlay(alignment: .top) {
+            // Hung from a line along the box's top edge, so that its bottom sits there however tall it is.
+            Color.clear.frame(height: 0).overlay(alignment: .bottomLeading) {
+                if let menu {
+                    SlashMenuView(menu: menu, highlighted: menu.highlighted(slash.picked)?.id, room: top - TitleBarChrome.barHeight - 14, choose: choose) { slash.picked = $0.id }
+                        .offset(y: -6)
+                }
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { top = $0 }
+        .onChange(of: text) { slash.typed(text) }
+        .onChange(of: menu?.id, initial: true) { menu?.opened(model) }
         .onAppear { if autofocus { focused = true } }
+    }
+}
+
+/// Where the message box is with its command list.
+private struct SlashState {
+    /// The row the arrows or the pointer are on.
+    var picked: String?
+    /// Closed with Escape; the next change to the text brings it back.
+    var dismissed = false
+    /// The models, opened by a click while a message was being written.
+    var overDraft = false
+    var openedByClick = false
+    var caret = 0
+    /// Why the last command did not work.
+    var problem: String?
+
+    mutating func typed(_ text: String) {
+        picked = nil
+        dismissed = false
+        overDraft = false
+        problem = nil
+        if text != "/model " { openedByClick = false }
     }
 }
 

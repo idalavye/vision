@@ -19,13 +19,28 @@ export default function assistant(vision: VisionAPI): void {
 
 	let connection: ActiveConnection | undefined;
 	let open: Promise<Assistant> | undefined;
+	/** The messages the open assistant is still answering. */
+	let answering = new Set<Promise<unknown>>();
+	/** Settles when every assistant replaced by another model has closed; the next one opens after it. */
+	let closing: Promise<unknown> = Promise.resolve();
 
-	async function use(next: ActiveConnection | undefined): Promise<void> {
+	/**
+	 * Takes `next` into use at once. With `finish`, the assistant being replaced is closed only when its answers are in:
+	 * closed under them, a message sent just before a change of model would never be answered.
+	 */
+	async function use(next: ActiveConnection | undefined, finish = false): Promise<void> {
 		lastBoard = "";
 		const previous = open;
+		const waiting = finish ? [...answering] : [];
 		open = undefined;
+		answering = new Set();
 		connection = next;
-		if (previous) await (await previous).close().catch((error) => vision.log("closing the assistant failed:", error));
+		if (!previous) return;
+		const closed = Promise.allSettled(waiting)
+			.then(async () => (await previous).close())
+			.catch((error) => vision.log("closing the assistant failed:", error));
+		closing = Promise.all([closing, closed]);
+		if (waiting.length === 0) await closed;
 	}
 
 	const label = () => (connection ? `${connection.providerId}/${connection.model}` : null);
@@ -64,20 +79,21 @@ export default function assistant(vision: VisionAPI): void {
 		if (!model) throw new Error("Pick a model.");
 		const apiKey = text(p, "apiKey");
 		if (PROVIDERS[providerId].needsKey && !apiKey) throw new Error(`Add your ${PROVIDERS[providerId].name} API key.`);
-		await use({ providerId, baseUrl: checked.baseUrl, model, ...(apiKey ? { apiKey } : {}) });
+		await use({ providerId, baseUrl: checked.baseUrl, model, ...(apiKey ? { apiKey } : {}) }, true);
 		return { model: label(), baseUrl: checked.baseUrl };
 	});
 	vision.registerMethod("connection.clear", async () => {
 		await use(undefined);
 		return { model: null };
 	});
-	vision.registerMethod("chat.send", async (p) => {
+	async function send(p: Record<string, unknown>) {
 		if (!connection) throw new Error("No AI connection yet. Add one in Settings.");
 		const message = text(p, "text");
 		const images = readImages(p.images);
 		if (!message && images.length === 0) throw new Error('"text" must be a non-empty string');
-		const { model } = connection;
-		open ??= Assistant.open(join(vision.dataDir, "durable.sqlite"), connection, hands);
+		const using = connection;
+		const { model } = using;
+		open ??= closing.then(() => Assistant.open(join(vision.dataDir, "durable.sqlite"), using, hands));
 		const assistant = await open;
 		if (images.length > 0 && !(await assistant.takesImages())) {
 			throw new Error(`${model} can't read images. Send the message without them, or pick another model in Settings.`);
@@ -89,7 +105,16 @@ export default function assistant(vision: VisionAPI): void {
 		const words = board === lastBoard ? message : `${board}\n\n${said}`;
 		const content: Input = images.length === 0 ? words : [...(words ? [{ type: "text" as const, text: words }] : []), ...images];
 		const answer = await assistant.ask(content, text(p, "requestId") || randomUUID());
-		lastBoard = board;
+		// Unless the model changed meanwhile: its assistant is then given the list afresh.
+		if (using === connection) lastBoard = board;
+		return answer;
+	}
+	vision.registerMethod("chat.send", (p) => {
+		// `send` reads the connection and `open` before its first await, so it belongs to the set it is added to.
+		const answer = send(p);
+		answering.add(answer);
+		const done = () => answering.delete(answer);
+		answer.then(done, done);
 		return answer;
 	});
 	vision.on("shutdown", () => use(undefined));

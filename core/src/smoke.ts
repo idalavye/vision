@@ -8,6 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { Store } from "./kernel/store.js";
 import { smokeImages } from "./smoke.images.js";
+import { smokeModels } from "./smoke.models.js";
 import { smokeJira } from "./smoke.jira.js";
 import { smokePi } from "./smoke.pi.js";
 
@@ -1171,6 +1172,7 @@ try {
 		const afterReopen = await call<{ state: string }>("tasks.get", { id: closing.id });
 		check("through Anthropic the same tool puts it back", sawTools.includes("set_task_state") && afterReopen.state === "waiting" && reopened.text.includes("is now waiting on the engineer."), `${afterReopen.state}: ${reopened.text}`);
 		await smokeImages({ call, check, anthropicBody: () => sawAnthropicBody });
+		await smokeModels({ call, check });
 	} finally {
 		fake.close();
 	}

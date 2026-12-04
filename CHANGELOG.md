@@ -8,6 +8,8 @@ short `- ` line per change. `scripts/bump-version.mjs` turns Unreleased into the
 
 ## Unreleased
 
+- Type `/model` in the message box, or click the model's name under it, to switch models without opening Settings.
+
 ## 0.2.1 - 2026-12-03
 
 - Open Vision at login, from Settings. Opened that way, it stays out of your way: no window comes forward.
