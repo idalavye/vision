@@ -87,9 +87,9 @@ enum Snapshotter {
             let host = NSHostingView(rootView: RootView().environment(model))
             window.contentView = host
 
-            // First run: the four onboarding steps, then the app itself.
+            // First run: the onboarding steps, then the app itself.
             model.onboarded = false
-            for step in 1...4 {
+            for step in 1...5 {
                 model.onboardingStep = step
                 try? await Task.sleep(for: .milliseconds(1000))
                 write(host.superview ?? host, to: folder.appendingPathComponent("onboarding-\(step)-\(suffix).png"))
@@ -211,6 +211,7 @@ enum Snapshotter {
         await history(to: folder, model: model)
         await updates(to: folder, model: model)
         await loginItem(to: folder)
+        await permissions(to: folder)
         await reviewKeys(model: model)
         // Last, because it writes into tasks the pictures above show as they were seeded.
         await unread(to: folder, model: model)
