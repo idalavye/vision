@@ -116,7 +116,7 @@ private struct AskLine: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(ask.sentence).font(.system(size: 14, weight: .medium)).textSelection(.enabled)
                 if let excerpt = ask.detail?.excerpt, !excerpt.isEmpty {
-                    Text("“\(excerpt)”").font(.vBody).foregroundStyle(P.textSecondary).lineLimit(3).textSelection(.enabled)
+                    Text("“\(Markdown.preview(excerpt))”").font(.vBody).foregroundStyle(P.textSecondary).lineLimit(3).textSelection(.enabled)
                 }
                 Text(meta).font(.vMeta).foregroundStyle(P.textSecondary)
             }

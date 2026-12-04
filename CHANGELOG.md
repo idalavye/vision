@@ -8,6 +8,8 @@ short `- ` line per change. `scripts/bump-version.mjs` turns Unreleased into the
 
 ## Unreleased
 
+- Comments, chat answers and release notes are shown as formatted text: headings, lists, tables, code you can copy, and the folded sections bots send. Pictures are never loaded, and links open only when you click them.
+
 ## 0.3.0 - 2026-12-04
 
 - Setup and Settings have a Permissions section: what macOS has to allow, what you lose without it, and a button to fix it.

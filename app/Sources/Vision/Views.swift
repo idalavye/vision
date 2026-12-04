@@ -646,7 +646,7 @@ private struct StreamRow: View {
                         .overlay(alignment: .topTrailing) { if event.unread == true { UnreadDot().offset(x: 4, y: -4) } }
                         .frame(minWidth: 38)
                 }
-                (Text(event.kind + ". ").fontWeight(.semibold) + Text(event.text)).font(.vBody).lineLimit(1)
+                (Text(event.kind + ". ").fontWeight(.semibold) + Text(Markdown.preview(event.text))).font(.vBody).lineLimit(1)
                 Spacer(minLength: 8)
                 Text(Rel.ago(event.at)).font(.vMeta.weight(event.unread == true ? .semibold : .regular))
                     .foregroundStyle(event.unread == true ? P.primary : P.textSecondary)
@@ -847,6 +847,12 @@ private struct FlowStep: View {
         return (discussion, place, detail)
     }
 
+    /// Written at length: an answer from Vision, a session's message, or anything with lines of its own. A GitLab
+    /// comment here is one line and a button, so it stays a line.
+    private var longForm: Bool {
+        thread == nil && (event.text.contains("\n") || (event.source == "vision" && event.kind == "Answer") || (event.source == "session" && event.kind == "Message"))
+    }
+
     /// The full path of the repository a GitLab event is from, or the name of a Jira issue's project.
     private var project: String? { event.source == "gitlab" || event.source == "jira" ? event.detail?.project : nil }
 
@@ -889,14 +895,18 @@ private struct FlowStep: View {
             if let answers = thread?.detail.answers {
                 HStack(spacing: 8) {
                     RoundedRectangle(cornerRadius: 1).fill(P.border).frame(width: 2)
-                    Text("\(Text(answers.who).fontWeight(.semibold)): \(answers.excerpt)")
+                    Text("\(Text(answers.who).fontWeight(.semibold)): \(Markdown.preview(answers.excerpt))")
                         .font(.vMeta).foregroundStyle(P.textSecondary).lineLimit(2)
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("In reply to \(answers.who): \(answers.excerpt)")
+                .accessibilityLabel("In reply to \(answers.who): \(Markdown.preview(answers.excerpt))")
             }
-            Text(Rich.text(event.text, size: 15)).font(.system(size: 15)).lineSpacing(5)
+            if longForm {
+                MarkdownText(source: event.text, size: 15, lineSpacing: 5)
+            } else {
+                Text(Rich.text(Markdown.preview(event.text), size: 15)).font(.system(size: 15)).lineSpacing(5)
+            }
             if let images = model.taskImages[event.id] { SentImages(images: images) }
             if let thread { Text(thread.place).font(.vMono).foregroundStyle(P.textSecondary).lineLimit(1).truncationMode(.head) }
             if let project {
@@ -1103,7 +1113,7 @@ private struct SessionRow: View {
                 }
                 Text(session.cwd).font(.vBody).foregroundStyle(P.textSecondary).lineLimit(1).truncationMode(.head)
                 if let said {
-                    Text("Said \(Rel.ago(said.at)): \(said.text)").font(.vBody).lineLimit(2).textSelection(.enabled)
+                    Text("Said \(Rel.ago(said.at)): \(Markdown.preview(said.text))").font(.vBody).lineLimit(2).textSelection(.enabled)
                 }
             }
             Spacer()
@@ -1197,8 +1207,7 @@ private struct ChatBubble: View {
             VStack(alignment: .trailing, spacing: 6) {
                 if !message.images.isEmpty { SentImages(images: message.images) }
                 if !message.text.isEmpty {
-                    Text(message.text)
-                        .font(.system(size: 15))
+                    MarkdownText(source: message.text, size: 15, hugs: true)
                         .padding(.horizontal, 14).padding(.vertical, 9)
                         .background(P.primaryLight, in: RoundedRectangle(cornerRadius: 14))
                 }
@@ -1215,7 +1224,7 @@ private struct ChatBubble: View {
                         ThinkingPlaceholder().transition(.asymmetric(insertion: .blurRise, removal: .opacity.animation(.easeOut(duration: 0.12))))
                     }
                 } else {
-                    Text(Rich.text(message.text, size: 15)).font(.system(size: 15)).lineSpacing(5).textSelection(.enabled)
+                    MarkdownText(source: message.text, size: 15, lineSpacing: 5)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .transition(.blurRise.animation(.easeOut(duration: 0.45).delay(0.12)))
                 }

@@ -41,26 +41,13 @@ struct UpdateSheets: ViewModifier {
     }
 }
 
-/// Lines starting "- " as bullets, anything else as it is.
+/// Release notes, which are Markdown: changelog lines, or whatever came with a release.
 private struct NoteLines: View {
     let lines: [String]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                if line.hasPrefix("- ") {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("•").foregroundStyle(P.textSecondary).accessibilityHidden(true)
-                        Text(line.dropFirst(2)).fixedSize(horizontal: false, vertical: true)
-                    }
-                    .accessibilityElement(children: .combine)
-                } else {
-                    Text(line).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
-        .font(.vBody)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        MarkdownText(source: lines.joined(separator: "\n"), size: 13, lineSpacing: 2)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

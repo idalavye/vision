@@ -156,7 +156,7 @@ struct Notice: Equatable, Sendable {
             return Notice(
                 task: task, event: latest.id, title: name(task),
                 subtitle: news.count == 1 ? from : "\(news.count) new · \(from)",
-                body: "\(latest.who): \(latest.text)"
+                body: "\(latest.who): \(Markdown.preview(latest.text))"
             )
         }
     }
