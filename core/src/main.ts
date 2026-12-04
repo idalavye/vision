@@ -5,6 +5,7 @@ import type { Extension } from "./api.js";
 import assistant from "./extensions/assistant/index.js";
 import gitlab from "./extensions/gitlab/index.js";
 import jira from "./extensions/jira/index.js";
+import mcp from "./extensions/mcp/index.js";
 import pi from "./extensions/pi/index.js";
 import sessions from "./extensions/sessions/index.js";
 import slack from "./extensions/slack/index.js";
@@ -23,6 +24,7 @@ const BUILT_IN: [string, Extension][] = [
 	["gitlab", gitlab],
 	["slack", slack],
 	["jira", jira],
+	["mcp", mcp],
 ];
 
 // Everything Vision keeps lives in one folder in your home directory: ~/.vision.

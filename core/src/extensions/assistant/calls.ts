@@ -84,7 +84,10 @@ export class Calls {
 							return { block: why };
 						};
 						if (!tool && !this.free.has(call.name)) return refuse(`There is no tool called ${call.name}.`);
-						if (!tool || this.free.has(call.name) || tool.readOnly === true || tool.always?.allowed() === true) {
+						// A standing "always allow" holds in the chat only: a draft or a task's question has nobody watching, and
+						// what they carry came from other people.
+						const standing = this.turn?.canAsk === true && tool?.always?.allowed() === true;
+						if (!tool || this.free.has(call.name) || tool.readOnly === true || standing) {
 							this.waiting.delete(id);
 							this.show(view, "running");
 							return undefined;

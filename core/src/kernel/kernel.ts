@@ -271,6 +271,7 @@ export class Kernel {
 		const dataDir = join(this.dataDir, "extension-data", info.id);
 		return {
 			id: info.id,
+			home: this.dataDir,
 			get dataDir() {
 				mkdirSync(dataDir, { recursive: true });
 				return dataDir;

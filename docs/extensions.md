@@ -46,10 +46,10 @@ sandbox. Read an extension before you install it.
 
 ## The API
 
-### `vision.id`, `vision.dataDir`, `vision.log`
+### `vision.id`, `vision.dataDir`, `vision.home`, `vision.log`
 
 `id` is the extension's id. `dataDir` is a folder of its own, `<data folder>/extension-data/<id>`, created the first
-time it is read. `log` writes to the core's stderr, prefixed with the id.
+time it is read. `home` is the data folder itself, for a file the engineer writes by hand. `log` writes to the core's stderr, prefixed with the id.
 
 ### `vision.tasks`
 
@@ -339,6 +339,7 @@ Each is an ordinary extension and a reference for writing your own.
 |---|---|---|
 | `sessions` | `core/src/extensions/sessions/` | pi's sessions, read from `~/.pi/agent/sessions` |
 | `assistant` | `core/src/extensions/assistant/` | The chat assistant on Pi Durable (text and images), and the AI connection methods |
+| `mcp` | `core/src/extensions/mcp/` | Tools from the MCP servers in `mcp.json`, for the assistant |
 | `webhooks` | `core/src/extensions/webhooks.ts` | A token-protected endpoint that writes into a task's flow |
 | `gitlab` | `core/src/extensions/gitlab/` | Comments, approvals, commits and pipelines on the merge requests your tasks bind, asks for unanswered threads and failed pipelines, and suggestions of open merge requests for your tasks’ Jira issues |
 | `slack` | `core/src/extensions/slack/` | Threads a task follows always, channels it follows when a message is related, and asks for both |

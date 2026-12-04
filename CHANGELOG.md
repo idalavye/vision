@@ -10,6 +10,7 @@ short `- ` line per change. `scripts/bump-version.mjs` turns Unreleased into the
 
 - The assistant reads Jira issues, merge requests, followed Slack threads, tasks and coding sessions before it answers about them, and says so when it cannot.
 - The chat shows each thing the assistant read or ran, and whether it failed.
+- Add your own MCP servers in `mcp.json` and see them under Settings. The assistant asks before it runs a tool that may change something.
 
 ## 0.2.1 - 2026-12-03
 

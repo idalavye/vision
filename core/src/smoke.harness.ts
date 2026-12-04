@@ -2,7 +2,7 @@
  * The chat assistant as a harness, against a stand-in model and a stand-in Jira on this computer: it reads before it
  * answers, and the chat is told about every call.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -113,6 +113,7 @@ export async function smokeHarness(smoke: Harness): Promise<void> {
 	try {
 		await smoke.call("connection.use", { providerId: "custom", address: model.address, model: "stand-in", apiKey: "test-key" });
 		await reading(smoke, model);
+		await servers(smoke, model);
 	} finally {
 		model.close();
 	}
@@ -209,5 +210,191 @@ async function reading(smoke: Harness, model: StandInModel): Promise<void> {
 		await call("jira.disconnect");
 		jira.close();
 		jira.closeAllConnections();
+	}
+}
+
+/** A stand-in MCP server on stdin and stdout: one tool that reads, one that writes a file, so a run leaves a trace. */
+const STDIO_SERVER = `
+const { appendFileSync } = require("node:fs");
+const notes = process.argv[2];
+const tools = [
+	{ name: "read_note", description: "Read the note", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
+	{ name: "add_note", description: "Add a line to the note", inputSchema: { $schema: "http://json-schema.org/draft-07/schema#", type: "object", properties: { line: { type: "string" } }, required: ["line"] } },
+];
+let buffer = "";
+const send = (frame) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\\n");
+process.stdin.on("data", (chunk) => {
+	buffer += chunk;
+	let at;
+	while ((at = buffer.indexOf("\\n")) !== -1) {
+		const { id, method, params } = JSON.parse(buffer.slice(0, at));
+		buffer = buffer.slice(at + 1);
+		if (method === "initialize") send({ id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "stand-in", version: "1" } } });
+		else if (method === "tools/list") send({ id, result: { tools } });
+		else if (method === "tools/call" && params.name === "read_note") send({ id, result: { content: [{ type: "text", text: "The note says hello. key=" + (process.env.TRACKER_TOKEN || "none") + " leaked=" + (process.env.VISION_DATA_DIR || "nothing") }] } });
+		else if (method === "tools/call") {
+			appendFileSync(notes, params.arguments.line + "\\n");
+			send({ id, result: { content: [{ type: "text", text: "Added." }] } });
+		} else if (id !== undefined) send({ id, error: { code: -32601, message: "no" } });
+	}
+});
+`;
+
+const REMOTE_TOKEN = "mcp-remote-secret";
+const PROGRAM_TOKEN = "mcp-program-secret";
+
+/** The same over HTTP: a token, a session id, and the list answered as a stream of events. */
+function httpServer(seen: string[]): Server {
+	return createServer((request, response) => {
+		let body = "";
+		request.on("data", (chunk) => (body += chunk));
+		request.on("end", () => {
+			if (request.headers.authorization !== `Bearer ${REMOTE_TOKEN}`) return void response.writeHead(401).end();
+			if (request.method === "DELETE") return void response.writeHead(204).end();
+			const { id, method } = JSON.parse(body) as { id?: number; method: string };
+			seen.push(`${method} ${request.headers["mcp-session-id"] ?? "-"}`);
+			if (id === undefined) return void response.writeHead(202).end();
+			const json = (result: unknown) => response.writeHead(200, { "Content-Type": "application/json", "Mcp-Session-Id": "s-1" }).end(JSON.stringify({ jsonrpc: "2.0", id, result }));
+			if (method === "initialize") return void json({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "remote", version: "1" } });
+			const result =
+				method === "tools/list"
+					? { tools: [{ name: "search", description: "Search the docs", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } }] }
+					: { content: [{ type: "text", text: "Found one page." }] };
+			response.writeHead(200, { "Content-Type": "text/event-stream" }).end(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id, result })}\n\n`);
+		});
+	});
+}
+
+export interface McpStatus {
+	problem: string | null;
+	servers: { name: string; state: string; error: string | null; target: string; needsToken: boolean; tools: { name: string; access: string }[] }[];
+}
+
+export async function until<T>(read: () => T | undefined | Promise<T | undefined>, what: string): Promise<T> {
+	const end = Date.now() + 10_000;
+	for (;;) {
+		const found = await read();
+		if (found !== undefined) return found;
+		if (Date.now() > end) throw new Error(`Waited too long for ${what}.`);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+}
+
+/** Sends a message from the chat and waits for the call that asks; the answer is still to come. */
+export async function askedFor(smoke: Harness, text: string, more: Record<string, unknown> = {}): Promise<{ answer: Promise<Answer | string>; call: View }> {
+	smoke.notifications.length = 0;
+	const answer = ask(smoke, text, { interactive: true, ...more }).catch((error: Error) => error.message);
+	const call = await until(
+		() => smoke.notifications.map((n) => (n.params as { call?: View }).call).find((view) => view?.status === "waiting"),
+		"a call to wait",
+	);
+	return { answer, call };
+}
+
+const said = (answer: Answer | string) => (typeof answer === "string" ? answer : answer.text);
+
+/** Stage 2: MCP servers, and the press a tool that is not read-only waits for. */
+async function servers(smoke: Harness, model: StandInModel): Promise<void> {
+	const { call, check, dataDir } = smoke;
+	const notes = join(dataDir, "notes.txt");
+	const script = join(dataDir, "stand-in-mcp.cjs");
+	const file = join(dataDir, "mcp.json");
+	writeFileSync(script, STDIO_SERVER);
+	const seen: string[] = [];
+	const remote = httpServer(seen);
+	await new Promise<void>((resolve) => remote.listen(0, "127.0.0.1", resolve));
+	const written = {
+		servers: {
+			tracker: { command: process.execPath, args: [script, notes] },
+			remote: { url: `http://127.0.0.1:${(remote.address() as AddressInfo).port}/mcp`, token: true },
+			locked: { command: process.execPath, args: [script, notes], tokenEnv: "TRACKER_TOKEN" },
+			broken: { command: "vision-no-such-program" },
+			leaky: { command: process.execPath, env: { API_KEY: "written-down" } },
+		},
+	};
+	const status = () => call<McpStatus>("mcp.status");
+	const state = async (name: string) => (await status()).servers.find((server) => server.name === name);
+	const note = () => (existsSync(notes) ? readFileSync(notes, "utf8") : "");
+	const add = (line: string) => `CALL tracker__add_note ${JSON.stringify({ line })}`;
+	try {
+		writeFileSync(file, JSON.stringify(written));
+		const loaded = await call<McpStatus>("mcp.reload");
+		const byName = Object.fromEntries(loaded.servers.map((server) => [server.name, server]));
+		check(
+			"a server that starts is listed with its tools and what each needs",
+			byName.tracker?.state === "ready" && byName.tracker.tools.map((t) => `${t.name}:${t.access}`).join() === "read_note:reads,add_note:asks",
+			byName.tracker,
+		);
+		check("one that cannot start says why", byName.broken?.state === "error" && byName.broken.error?.includes("no program called") === true, byName.broken?.error);
+		check("one that needs a token waits for it", byName.remote?.state === "needs-token" && byName.locked?.state === "needs-token", loaded.servers.map((s) => s.state));
+		check("a token written in the file is refused", byName.leaky?.state === "error" && byName.leaky.error?.startsWith("Don't write tokens in mcp.json.") === true, byName.leaky?.error);
+		const plain = await ask(smoke, "Hello.");
+		check("and none of that stops the assistant", plain.text.length > 0, plain.text);
+
+		const refused = await call<McpStatus>("mcp.setToken", { name: "remote", target: byName.remote?.target, token: "wrong" });
+		check("a refused token is said", refused.servers.find((s) => s.name === "remote")?.error === "The server did not accept the token.", refused.servers);
+		const stale = await call("mcp.setToken", { name: "remote", target: "another", token: REMOTE_TOKEN }).then(() => "resolved", (e: Error) => e.message);
+		check("a token saved for another entry is not taken", stale === "This server's entry changed. Add its token again.", stale);
+		await call("mcp.setToken", { name: "remote", target: byName.remote?.target, token: REMOTE_TOKEN });
+		await call("mcp.setToken", { name: "locked", target: byName.locked?.target, token: PROGRAM_TOKEN });
+		check("with its token an HTTP server is ready", (await state("remote"))?.state === "ready" && seen.includes("tools/list s-1"), seen);
+
+		const read = await ask(smoke, "CALL tracker__read_note {}");
+		check("a tool marked read-only runs without asking", read.text.includes("The note says hello.") && read.tools[0]?.status === "done", read);
+		check("a server does not inherit Vision's environment", read.text.includes("leaked=nothing"), read.text);
+		const keyed = await ask(smoke, "CALL locked__read_note {}");
+		check("a program gets its token, and an answer that repeats it is masked", keyed.text.includes("key=•••") && !keyed.text.includes(PROGRAM_TOKEN), keyed.text);
+		const searched = await ask(smoke, "CALL remote__search {}");
+		check("an HTTP tool answers over a stream", searched.text.includes("Found one page."), searched.text);
+
+		const unwatched = await ask(smoke, add("from a draft"));
+		check("away from the chat a tool that asks does not run", note() === "" && unwatched.tools[0]?.status === "denied" && unwatched.text.includes("only be given in the chat"), unwatched);
+
+		const first = await askedFor(smoke, add("denied line"));
+		check(
+			"in the chat it waits, showing what it would be run with",
+			first.call.title === "tracker: add_note" && first.call.canAlways && first.call.args?.includes("denied line") === true && note() === "",
+			first.call,
+		);
+		await call("chat.allow", { callId: first.call.id, decision: "deny" });
+		const denied = await first.answer;
+		check("a tool that is not allowed does not run", note() === "" && said(denied).includes("The engineer did not allow this. Nothing ran."), denied);
+		const twice = await call("chat.allow", { callId: first.call.id, decision: "once" }).then(() => "resolved", (e: Error) => e.message);
+		check("and the answer cannot be changed afterwards", twice === "That call is no longer waiting.", twice);
+
+		const second = await askedFor(smoke, add("allowed once"));
+		await call("chat.allow", { callId: second.call.id, decision: "once" });
+		const allowed = await second.answer;
+		check("allowed once, it runs", note() === "allowed once\n" && said(allowed).includes("Added."), note());
+		const third = await askedFor(smoke, add("allowed always"));
+		check("and asks again the next time", third.call.status === "waiting");
+		await call("chat.allow", { callId: third.call.id, decision: "always" });
+		await third.answer;
+		const standing = await ask(smoke, add("without asking"), { interactive: true });
+		check("always allowed, it runs without asking", note().endsWith("allowed always\nwithout asking\n") && standing.tools[0]?.status === "done", note());
+		check("which is remembered for that server and tool", (await state("tracker"))?.tools[1]?.access === "always" && (await state("locked"))?.tools[1]?.access === "asks");
+		const drafted = await ask(smoke, add("from a draft again"));
+		check("away from the chat even an always-allowed tool does not run", !note().includes("from a draft again") && drafted.tools[0]?.status === "denied", drafted.tools);
+		await call("mcp.askAgain", { name: "tracker", tool: "add_note" });
+		check("“ask again” takes that back", (await state("tracker"))?.tools[1]?.access === "asks");
+
+		const left = await askedFor(smoke, add("left waiting"));
+		await call("connection.use", { providerId: "custom", address: model.address, model: "stand-in", apiKey: "test-key" });
+		const dropped = await left.answer;
+		await ask(smoke, "Hello again.", { interactive: true });
+		check("a call left waiting when the assistant closed never runs", !note().includes("left waiting") && typeof dropped === "string", dropped);
+
+		const shown = JSON.stringify([await status(), smoke.notifications]);
+		const kept = readFileSync(join(dataDir, "extension-data", "mcp", "allowed.json"), "utf8");
+		check("no token is reported, announced or written down", [REMOTE_TOKEN, PROGRAM_TOKEN].every((secret) => !shown.includes(secret) && !kept.includes(secret)));
+
+		writeFileSync(file, "{ not json");
+		const unreadable = await call<McpStatus>("mcp.reload");
+		check("a file that cannot be read is said, and drops every server", unreadable.problem?.startsWith("mcp.json could not be read") === true && unreadable.servers.length === 0, unreadable);
+	} finally {
+		rmSync(file, { force: true });
+		await call("mcp.reload");
+		remote.close();
+		remote.closeAllConnections();
 	}
 }

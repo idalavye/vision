@@ -66,6 +66,8 @@ final class AppModel {
     var reviewThread: String?
     var reviewProblem: String?
     var reviewBusy: String?
+    /// The MCP servers in `mcp.json`. Nil until the core has said.
+    var mcp: McpStatus?
     /// The tools (GitLab, Slack, Jira) whose extension is connected right now.
     var toolsConnected: Set<String> = []
     /// GitLab's webhook, once GitLab is connected.
@@ -167,6 +169,7 @@ final class AppModel {
             await applySavedConnection()
             await applySavedWebhook()
             await applySavedTools()
+            await applySavedMcpTokens()
             await refresh()
         } catch {
             problem = "Could not start the core: \(error.localizedDescription)"
@@ -186,6 +189,7 @@ final class AppModel {
             dropDeletedTasks()
             modelName = try await current.model.flatMap { $0.isEmpty ? nil : $0 }
             piLink = try? await core.call("pi.status")
+            mcp = try? await core.call("mcp.status")
             if toolsConnected.contains("gitlab") { gitlabWebhook = try await core.call("gitlab.webhook") }
             if case .task(let id) = route, !deletedTasks.contains(id) {
                 do {

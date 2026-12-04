@@ -49,3 +49,42 @@ can send it.
   and the model is told why.
 - A call nobody answers is dropped after 30 minutes. One that was waiting when Vision quit is never run.
 - An answer is limited to 16 tool rounds.
+
+## MCP servers
+
+You add servers in `<data folder>/mcp.json`, then press **Reload** under **Settings → MCP servers**. A program is run on
+this Mac and spoken to on its input and output; an address is reached over streamable HTTP.
+
+```json
+{
+  "servers": {
+    "tracker": { "command": "npx", "args": ["-y", "some-server"], "env": { "REGION": "eu" }, "tokenEnv": "TRACKER_TOKEN" },
+    "docs": { "url": "https://example.com/mcp", "token": true }
+  }
+}
+```
+
+A name is lower-case letters, digits and dashes, at most 24. A program may also have `cwd`.
+
+**No token goes in the file.** `tokenEnv` (the variable a program reads it from) or `token: true` (sent to an address as
+a bearer token) says one is needed. You add it in Settings; it is kept in the Keychain, handed to the core at each start,
+and held in memory only. `headers`, secret-looking `env` names and tokens in an address are refused. An address must be
+`https`, or on this computer. A saved token and a standing "always allow" belong to the entry as written: change the
+command or address and both are asked for again.
+
+A program starts with a short list of your environment variables (such as `HOME` and `PATH`), not all of them. It still
+runs with your permissions and has no sandbox. **Adding a server is trusting its code.**
+
+Its tools are named `server__tool`. One the server marks read-only runs without asking. That mark is the server's own
+claim, and what the assistant puts in the arguments reaches the server. Every other tool waits for you, as above;
+**Always allow this tool** is remembered per server and tool, applies only to the chat, and **Ask again** in Settings
+takes it back.
+
+A server that does not start, or stops, is listed with its error. The assistant works without it.
+
+Pi Durable 1.7.0 has no MCP client, so the `mcp` extension has a small one of its own: tools only, no resources, prompts,
+sampling or OAuth sign-in.
+
+The app calls `mcp.status`, `mcp.reload`, `mcp.setToken { name, target, token }` and `mcp.askAgain { name, tool }`; the
+core sends `mcp.changed` when a server's state or tools change.
+

@@ -17,6 +17,9 @@ enum Snapshotter {
     /// The tool whose form a render of Settings shows open.
     static var openTool = "gitlab"
 
+    /// The MCP server a render of Settings shows open.
+    static var openServer = "tracker"
+
     /// What the Jira extension writes into a task, on the sample task that binds PAY-1312.
     private static func sampleJira(into model: AppModel) {
         let clock = ISO8601DateFormatter()

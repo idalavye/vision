@@ -140,6 +140,8 @@ export interface VisionAPI {
 	readonly id: string;
 	/** A folder of this extension's own, for its files. */
 	readonly dataDir: string;
+	/** Vision's data folder, where the files you edit live (`mcp.json`, `skills/`). */
+	readonly home: string;
 	log(...args: unknown[]): void;
 
 	readonly tasks: {
