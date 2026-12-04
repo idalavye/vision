@@ -9,6 +9,7 @@ import { defineExtension, defineSignal, defineTool, hook, ToolTask } from "@eare
 import { randomUUID } from "node:crypto";
 import type { AssistantTool } from "../../api.js";
 import { clip, excerpt, message } from "../shared.js";
+import { CODE_TOOL } from "./codemode.js";
 
 export type CallStatus = "running" | "waiting" | "done" | "failed" | "denied";
 
@@ -114,10 +115,11 @@ export class Calls {
 						const id = String(api.taskId);
 						this.waiting.delete(id);
 						const view = this.view(id, call.name, call.arguments as Record<string, unknown>);
-						if (view.status === "denied") return undefined;
-						const said = result.output?.find((part) => part.type === "text") as { text?: string } | undefined;
-						this.show(view, result.isError ? "failed" : "done", result.isError ? clip(said?.text ?? "It did not work.", 240) : undefined);
-						return undefined;
+						const said = result.output?.filter((part) => part.type === "text").map((part) => (part as { text: string }).text).join("\n");
+						if (view.status !== "denied") this.show(view, result.isError ? "failed" : "done", result.isError ? clip(said || "It did not work.", 240) : undefined);
+						// A script chooses how much it prints; the model is given no more than from any tool.
+						if (call.name !== CODE_TOOL || (said?.length ?? 0) <= MAX_ANSWER) return undefined;
+						return { ...result, output: [{ type: "text" as const, text: excerpt(said as string, MAX_ANSWER) }] };
 					},
 				}),
 			],
@@ -127,9 +129,9 @@ export class Calls {
 	private view(id: string, name: string, args: Record<string, unknown>): ToolCallView {
 		let view = this.views.get(id);
 		if (!view) {
-			let title = name;
+			let title = name === CODE_TOOL ? "Run a script" : name;
 			try {
-				title = this.tools.get(name)?.title(args ?? {}) ?? name;
+				title = this.tools.get(name)?.title(args ?? {}) ?? title;
 			} catch {
 				// A tool that cannot name its call is shown by its name.
 			}
@@ -190,6 +192,11 @@ export class Calls {
 
 	/** The calls of the turn that is ending, in the order they were made. */
 	end(): ToolCallView[] {
+		// A script can finish without waiting for a call it made. That call is over, and nothing is left to allow.
+		for (const view of this.views.values()) {
+			if (view.status === "waiting") this.show(view, "denied", "The answer ended before this was allowed. Nothing ran.");
+			else if (view.status === "running") this.show(view, "failed", "Stopped before it finished.");
+		}
 		this.turn = undefined;
 		this.waiting.clear();
 		return [...this.views.values()];

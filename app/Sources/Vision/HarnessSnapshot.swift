@@ -12,6 +12,7 @@ extension Snapshotter {
             await toolRows(to: folder, model: model, appearance: appearance, suffix: suffix)
             await mcpServers(to: folder, model: model, appearance: appearance, suffix: suffix)
             await skills(to: folder, model: model, appearance: appearance, suffix: suffix)
+            await section(CodeModeRow(), "setup-code-mode", to: folder, model: model, appearance: appearance, suffix: suffix)
         }
     }
 

@@ -114,3 +114,23 @@ it**. It gives no new powers: a tool that asks still asks.
 
 Pi Durable 1.7.0 has no skills of its own; this is the `skills` extension. The app calls `skills.list`.
 
+## Code mode
+
+Off until you switch it on under **Settings → Code mode**. It is Pi Durable's own `codemode` tool: the model writes a
+JavaScript function that calls the assistant's tools, and only what the script prints or returns comes back to the
+model. That helps with work such as reading many things and keeping a few lines of each.
+
+- **Sealed.** The script runs in a QuickJS VM (WebAssembly) in a worker thread. It has no Node, files, network, timers
+  or environment. Its one way out is calling the assistant's tools. It gets no scratch folder and no `models.*`, so it
+  cannot call the AI service itself.
+- **Same rules for tools.** Each call a script makes is an ordinary tool call: shown in the chat, and one that may
+  change something waits for you with its real arguments. Away from the chat it does not run. A tool you chose
+  **Always allow** for runs without asking from a script too, as often as the script calls it.
+- **Bounded.** Vision adds two limits, because Pi Durable gives a script no deadline: 10 seconds of computing between
+  two results, and 50 tool calls. Time spent waiting for a tool or for you does not count. Its output is cut at 16,000
+  characters.
+- Values a script keeps with `store()` stay in the conversation's database.
+
+Small models are often poor at writing these scripts; leave it off if yours is. The app calls `chat.setCodeMode { on }`
+at each start.
+

@@ -175,6 +175,7 @@ concurrently and each reply carries its request's `id`.
 | `chat.allow` | assistant | `{ callId, decision }`. The engineer's answer to a tool call that is waiting. See [assistant.md](assistant.md). |
 | `mcp.status`, `mcp.reload`, `mcp.setToken`, `mcp.askAgain` | mcp | The servers in `mcp.json`, their state and tools. See [assistant.md](assistant.md#mcp-servers). |
 | `skills.list` | skills | `{ folder, skills: [{ name, description, error }] }` |
+| `chat.setCodeMode` | assistant | `{ on }` → `{ on }`. The app keeps the setting. See [assistant.md](assistant.md#code-mode). |
 | `webhooks.info` | webhooks | `{ url, token }` for the custom webhook. |
 | `pi.status` | pi | `{ available, installed, outdated, path, connected, messages }`: whether Vision's extension is in pi, the ids of the sessions that can receive, and the newest message of each session that sent one. |
 | `pi.send` | pi | `{ sessionId, text, taskId? }` → `{ queued, tasks }`. Hands one prompt to a connected session and records it in the flow of `taskId` and of the tasks the session belongs to. An error means it was not recorded. |

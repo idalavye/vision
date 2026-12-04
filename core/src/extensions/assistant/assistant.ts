@@ -8,6 +8,7 @@ import { AssistantEntry, createRegistry, defineExtension, GenerationTask, Harnes
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import type { AssistantTool } from "../../api.js";
 import { Calls, type Decision, type ToolCallView, type Turn } from "./calls.js";
+import { CODE_TOOL, codeExtension } from "./codemode.js";
 import { type ActiveConnection, PROVIDERS } from "./connection.js";
 import { hasImages, localModelSees, replayed } from "./images.js";
 
@@ -88,6 +89,8 @@ export class Assistant {
 	/** Whether the last request carried images from earlier messages. */
 	private carriedEarlier = false;
 	private seeing: Promise<boolean> | undefined;
+	/** Code mode's extension, while it is on. */
+	private code: ReturnType<typeof codeExtension> | undefined;
 	/** Rejects what is still waiting once the assistant closes: a call waiting for a press would wait for ever. */
 	private stop: (reason: Error) => void = () => undefined;
 	private readonly stopped = new Promise<never>((_, reject) => {
@@ -103,12 +106,15 @@ export class Assistant {
 		this.stopped.catch(() => undefined);
 	}
 
-	static async open(file: string, connection: ActiveConnection, tools: AssistantTool[], free: string[]): Promise<Assistant> {
+	static async open(file: string, connection: ActiveConnection, tools: AssistantTool[], free: string[], codeMode: boolean): Promise<Assistant> {
 		const context = BACKGROUND_CONTEXT;
 		const models = createModels();
 		models.setProvider(providerFor(connection) as never);
 		const registry = createRegistry();
-		const calls = new Calls(free);
+		// The script tool itself changes nothing; each call a script makes goes through the same gate.
+		const calls = new Calls([...free, CODE_TOOL]);
+		const code = codeMode ? codeExtension() : undefined;
+		if (code) registry.install(code as never);
 		registry.install(calls.extension() as never);
 		// Before the harness resumes anything, so a call it picks up again finds its tool.
 		calls.install(registry as never, tools);
@@ -135,6 +141,7 @@ export class Assistant {
 			context,
 		);
 		assistant = new Assistant(harness, connection, registry, calls);
+		assistant.code = code;
 		// The root conversation remembers the model it was created with; point it at the one in use now.
 		const root = await harness.root(context, { agent: assistant.agent() } as never);
 		await root.configure(assistant.agent() as never, context);
@@ -165,8 +172,9 @@ export class Assistant {
 	 * Answers one message with the tools as they are now. The calls it made come back with the answer. One at a time:
 	 * the caller waits for this before the next.
 	 */
-	async answer(content: Input, tools: AssistantTool[], turn: Turn): Promise<{ text: string; submissionId: string; tools: ToolCallView[] }> {
+	async answer(content: Input, tools: AssistantTool[], turn: Turn, codeMode: boolean): Promise<{ text: string; submissionId: string; tools: ToolCallView[] }> {
 		this.calls.install(this.registry as never, tools);
+		this.useCode(codeMode);
 		this.calls.begin(turn);
 		let made: ToolCallView[] = [];
 		try {
@@ -175,6 +183,17 @@ export class Assistant {
 			return { ...answered, tools: made };
 		} finally {
 			this.calls.end();
+		}
+	}
+
+	private useCode(on: boolean): void {
+		if (on === (this.code !== undefined)) return;
+		if (on) {
+			this.code = codeExtension();
+			this.registry.install(this.code as never);
+		} else {
+			this.registry.uninstall(this.code as never);
+			this.code = undefined;
 		}
 	}
 

@@ -48,6 +48,9 @@ export default function assistant(vision: VisionAPI): void {
 
 	vision.registerTools(() => taskTools(vision));
 
+	/** Off unless the app says the engineer switched it on. Takes effect from the next message. */
+	let codeMode = false;
+
 	/** One message at a time, so every tool call belongs to the message that caused it. */
 	let queue: Promise<unknown> = Promise.resolve();
 
@@ -80,7 +83,7 @@ export default function assistant(vision: VisionAPI): void {
 		const turn = queue.then(async () => {
 			if (!connection) throw new Error("No AI connection yet. Add one in Settings.");
 			const { model } = connection;
-			open ??= Assistant.open(join(vision.dataDir, "durable.sqlite"), connection, vision.assistantTools(), IN_VISION);
+			open ??= Assistant.open(join(vision.dataDir, "durable.sqlite"), connection, vision.assistantTools(), IN_VISION, codeMode);
 			const assistant = (current = await open);
 			if (images.length > 0 && !(await assistant.takesImages())) {
 				throw new Error(`${model} can't read images. Send the message without them, or pick another model in Settings.`);
@@ -95,7 +98,7 @@ export default function assistant(vision: VisionAPI): void {
 				// Only the chat shows a call and its buttons. Drafts and a task's question cannot ask.
 				canAsk: p.interactive === true,
 				changed: (call) => vision.notify("chat.tool", { requestId, call }),
-			});
+			}, codeMode);
 			lastBoard = board;
 			return answer;
 		});
@@ -109,6 +112,10 @@ export default function assistant(vision: VisionAPI): void {
 		if (!current) throw new Error("That call is no longer waiting.");
 		await current.allow(text(p, "callId"), decision);
 		return { ok: true };
+	});
+	vision.registerMethod("chat.setCodeMode", (p) => {
+		codeMode = p.on === true;
+		return { on: codeMode };
 	});
 	vision.on("shutdown", () => use(undefined));
 }

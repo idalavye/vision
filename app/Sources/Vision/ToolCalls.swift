@@ -144,3 +144,21 @@ private struct ToolCallAsk: View {
         .overlay(RoundedRectangle(cornerRadius: P.Radius.base).strokeBorder(P.caution.opacity(0.4)))
     }
 }
+
+extension AppModel {
+    /// The core keeps nothing: it is told at each start, and on each change.
+    func applyCodeMode() async {
+        struct Mode: Decodable, Sendable { let on: Bool }
+        let _: Mode? = try? await core?.call("chat.setCodeMode", ["on": .bool(codeMode)])
+    }
+}
+
+struct CodeModeRow: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        SwitchRow(title: "Let the assistant write scripts", hint: "For work that takes many tool calls. A script runs sealed off, with no files and no network, and still asks before a tool that may change something.", isOn: $model.codeMode)
+    }
+}
+

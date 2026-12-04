@@ -89,6 +89,8 @@ export class StandInModel {
 		}
 		const last = words(said.at(-1)?.content);
 		const offered = (asked.tools ?? []).map((tool) => tool.function.name);
+		const script = /SCRIPT ([\s\S]*)$/.exec(last)?.[1];
+		if (script) return { calls: [{ name: "codemode", arguments: JSON.stringify({ code: script }) }] };
 		const told = [...last.matchAll(/CALL (\S+) (\{.*\})/g)];
 		if (told.length > 0) return { calls: told.map((match) => ({ name: match[1] as string, arguments: match[2] as string })) };
 		const key = /What is ([A-Z]+-\d+) about\?/.exec(last)?.[1];
@@ -115,6 +117,7 @@ export async function smokeHarness(smoke: Harness): Promise<void> {
 		await reading(smoke, model);
 		await servers(smoke, model);
 		await skills(smoke, model);
+		await scripts(smoke, model);
 	} finally {
 		model.close();
 	}
@@ -437,4 +440,66 @@ async function skills(smoke: Harness, model: StandInModel): Promise<void> {
 	for (const file of ["../../outside.txt", "link.txt", ".hidden", join(dataDir, "outside.txt")]) refused.push(await read({ name: "release-notes", file }));
 	check("nothing outside the skill, and no hidden file, can be read through it", refused.every((answer) => answer.tools[0]?.status === "failed" && !/(OUTSIDE|HIDDEN)_FILE/.test(answer.text)), refused.map((a) => a.text));
 	rmSync(home, { recursive: true, force: true });
+}
+
+/** Stage 4: code mode, off unless switched on, and no way around the press. */
+async function scripts(smoke: Harness, model: StandInModel): Promise<void> {
+	const { call, check, dataDir } = smoke;
+	const notes = join(dataDir, "script-notes.txt");
+	const script = join(dataDir, "stand-in-mcp.cjs");
+	const file = join(dataDir, "mcp.json");
+	const note = () => (existsSync(notes) ? readFileSync(notes, "utf8") : "");
+	const offered = () => (model.requests.at(-1)?.tools ?? []).map((tool) => tool.function.name);
+	const run = (code: string, more: Record<string, unknown> = {}) => ask(smoke, `SCRIPT ${code}`, more);
+	try {
+		writeFileSync(file, JSON.stringify({ servers: { tracker: { command: process.execPath, args: [script, notes] } } }));
+		await call("mcp.reload");
+		const off = await run("return 1");
+		check("code mode is off to begin with", !offered().includes("codemode") && off.tools[0]?.status !== "done", off);
+
+		await call("chat.setCodeMode", { on: true });
+		const sealed = await run("return [typeof process, typeof require, typeof fetch, typeof WebSocket].join()");
+		check("switched on, a script runs with no Node, files or network", offered().includes("codemode") && sealed.text.includes("undefined,undefined,undefined,undefined"), sealed);
+		const system = words(model.requests.at(-1)?.messages[0]?.content);
+		check("the model is told which tools a script can call", system.includes("tracker__add_note"), system.slice(0, 300));
+		const reads = await run("const a = await tools.tracker__read_note({}); const b = await tools.list_sessions({}); return a.length > 0 && b.length > 0 ? 'READ_BOTH' : 'no'");
+		check(
+			"a script reads without asking, and the chat shows each call",
+			reads.text.includes("READ_BOTH") && reads.tools.map((t) => t.title).sort().join("|") === "Listed coding sessions|Run a script|tracker: read_note" && reads.tools.every((t) => t.status === "done"),
+			reads.tools,
+		);
+
+		const adds = (line: string) => `try { await tools.tracker__add_note({ line: ${JSON.stringify(line)} }); return "RAN" } catch (error) { return "REFUSED " + error.message }`;
+		const unwatched = await run(adds("from a draft"));
+		check("away from the chat a script cannot run a tool that asks", note() === "" && unwatched.text.includes("REFUSED") && unwatched.text.includes("only be given in the chat"), unwatched);
+
+		const denied = await askedFor(smoke, `SCRIPT ${adds("denied by script")}`);
+		check("in the chat the script's call waits, showing what it would run with", denied.call.title === "tracker: add_note" && denied.call.args?.includes("denied by script") === true && note() === "", denied.call);
+		await call("chat.allow", { callId: denied.call.id, decision: "deny" });
+		const refused = await denied.answer;
+		check("not allowed, it does not run, and the script is told", note() === "" && said(refused).includes("REFUSED") && said(refused).includes("did not allow"), refused);
+
+		const allowed = await askedFor(smoke, `SCRIPT ${adds("allowed by script")}`);
+		await call("chat.allow", { callId: allowed.call.id, decision: "once" });
+		const ran = await allowed.answer;
+		check("allowed, it runs", note() === "allowed by script\n" && said(ran).includes("RAN"), ran);
+
+		const left = await run('tools.tracker__add_note({ line: "never awaited" }); return "GONE"', { interactive: true });
+		check("a call the script did not wait for is not left to allow", !note().includes("never awaited") && left.tools.every((t) => t.status !== "waiting" && t.status !== "running"), left.tools);
+
+		const many = await run("for (let i = 0; i < 500; i++) await tools.list_sessions({}); return 'ALL'");
+		check("a script that keeps calling is stopped", many.text.includes("made more than 50 calls") && !many.text.includes("ALL\n"), many.text.slice(0, 300));
+		const spin = await run("while (true) {}");
+		check("and one that never stops computing", spin.text.includes("computed for too long"), spin.text.slice(0, 300));
+		const loud = await run("// @options: {\"max_output_tokens\": 100000}\ntext('x'.repeat(200000))");
+		check("what a script prints is cut like any tool's answer", loud.text.length < 20_000, loud.text.length);
+
+		await call("chat.setCodeMode", { on: false });
+		await ask(smoke, "Hello.");
+		check("switched off, it is gone again", !offered().includes("codemode"), offered());
+	} finally {
+		await call("chat.setCodeMode", { on: false });
+		rmSync(file, { force: true });
+		await call("mcp.reload");
+	}
 }

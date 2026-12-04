@@ -12,6 +12,7 @@ short `- ` line per change. `scripts/bump-version.mjs` turns Unreleased into the
 - The chat shows each thing the assistant read or ran, and whether it failed.
 - Add your own MCP servers in `mcp.json` and see them under Settings. The assistant asks before it runs a tool that may change something.
 - Skills: put a folder with a `SKILL.md` in the data folder, and the assistant reads it when a request calls for it.
+- Code mode, off until you switch it on in Settings: the assistant writes a sealed script for work that takes many tool calls.
 
 ## 0.2.1 - 2026-12-03
 

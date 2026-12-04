@@ -85,6 +85,15 @@ final class AppModel {
         }
     }
 
+    /// Lets the assistant write and run scripts over its tools. Off unless you switch it on.
+    var codeMode = false {
+        didSet {
+            guard codeMode != oldValue else { return }
+            Settings.setFlag(codeMode, for: "codeMode")
+            Task { await applyCodeMode() }
+        }
+    }
+
     /// Light, dark, or whatever macOS is set to.
     var appearance = Appearance.system {
         didSet {
@@ -146,6 +155,7 @@ final class AppModel {
         guard core == nil else { return }
         onboarded = Settings.flag("onboarded")
         notchEnabled = Settings.flag("notch.enabled", default: true)
+        codeMode = Settings.flag("codeMode")
         railCollapsed = Settings.flag("rail.collapsed")
         appearance = Appearance.saved
         activeProvider = Settings.string("ai.active")
@@ -172,6 +182,7 @@ final class AppModel {
             await applySavedWebhook()
             await applySavedTools()
             await applySavedMcpTokens()
+            await applyCodeMode()
             await refresh()
         } catch {
             problem = "Could not start the core: \(error.localizedDescription)"
