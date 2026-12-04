@@ -479,8 +479,10 @@ final class AppModel {
         }
     }
 
-    private func reviewAction(_ label: String, _ method: String, _ params: [String: JSON]) async {
-        guard let core, let ref = review?.ref else { return }
+    /// Returns whether the core did it.
+    @discardableResult
+    private func reviewAction(_ label: String, _ method: String, _ params: [String: JSON]) async -> Bool {
+        guard let core, let ref = review?.ref else { return false }
         reviewProblem = nil
         reviewBusy = label
         defer { reviewBusy = nil }
@@ -489,9 +491,33 @@ final class AppModel {
         do {
             apply(try await core.call(method, all))
             await refresh()
+            return true
         } catch {
             reviewProblem = error.localizedDescription
+            return false
         }
+    }
+
+    /// "No reply needed", or taking it back. Kept by the core; nothing goes to GitLab.
+    func setAside(thread: MRThread, aside: Bool = true) async {
+        guard reviewBusy == nil, let note = thread.notes.last?.id else { return }
+        let done = await reviewAction(aside ? "Setting aside…" : "Bringing back…", "gitlab.setAside", ["discussion": .string(thread.id), "note": .int(note), "aside": .bool(aside)])
+        if done && aside { moveOn(from: thread.id) }
+    }
+
+    /// Sends one 👍 to the thread's newest note on GitLab, then sets it aside. Only its button calls this.
+    func thumbsUp(thread: MRThread) async {
+        // One press, one reaction.
+        guard reviewBusy == nil, let note = thread.notes.last?.id else { return }
+        if await reviewAction("Sending 👍…", "gitlab.thumbsUp", ["discussion": .string(thread.id), "note": .int(note)]) { moveOn(from: thread.id) }
+    }
+
+    /// To the next thread that needs a reply, going round to the top. Stays if you have already moved, or if a newer
+    /// comment means this one still needs you.
+    private func moveOn(from id: String) {
+        guard reviewThread == id, let threads = review?.threads, let index = threads.firstIndex(where: { $0.id == id }), threads[index].status != "needs-reply" else { return }
+        let others = threads[(index + 1)...] + threads[..<index]
+        if let next = others.first(where: { $0.status == "needs-reply" }) { reviewThread = next.id }
     }
 
     /// Posts the reply to the thread on GitLab. Only the Send button calls this.

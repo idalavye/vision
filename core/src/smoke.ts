@@ -40,6 +40,8 @@ const gitlabDemo = {
 	pipeline: "running",
 	state: "opened",
 	approved: false,
+	awards: [] as { note: number; name: string }[],
+	awardPosts: 0,
 	thread,
 	discussions: [
 		// A full page of old system notes, so everything after them is only found by reading the next page.
@@ -135,6 +137,23 @@ const fake = createServer((request, response) => {
 		if (path === "/projects/demo%2Fpayments/merge_requests/7/approve" || path === "/projects/demo%2Fpayments/merge_requests/7/unapprove") {
 			gitlabDemo.approved = path.endsWith("/approve");
 			return void reply(201, {});
+		}
+		const award = /^\/projects\/demo%2Fpayments\/merge_requests\/7\/notes\/(\d+)\/award_emoji$/.exec(path ?? "");
+		if (award) {
+			const note = Number(award[1]);
+			const given = gitlabDemo.awards.filter((one) => one.note === note);
+			if (request.method === "GET") return void reply(200, given.map((one) => ({ name: one.name, user: you })));
+			let body = "";
+			request.on("data", (chunk) => (body += chunk));
+			request.on("end", () => {
+				const { name } = JSON.parse(body) as { name: string };
+				gitlabDemo.awardPosts += 1;
+				// GitLab refuses the same reaction twice, with a 404.
+				if (given.some((one) => one.name === name)) return void reply(404, { message: "404 Award Emoji Name has already been taken Not Found" });
+				gitlabDemo.awards.push({ note, name });
+				reply(201, { name, user: you });
+			});
+			return;
 		}
 		if (path === "/projects/demo%2Fpayments/merge_requests/7/discussions" && request.method === "GET") {
 			const size = Number(url.searchParams.get("per_page") ?? 20);
@@ -419,6 +438,8 @@ async function checkAsks(mergeRequest: string, thread: string, channel: string):
 	const unbound = await get(id);
 	check("unbinding settles what was asked about it", unbound.asks.length === 0 && unbound.state === "later", unbound);
 
+	await checkSetAside(mergeRequest);
+
 	// Slack: the followed thread and channel from the checks above, now on a task of their own.
 	const talk = (await call<Asked>("tasks.create", { title: "Asks in Slack T-99" })).id;
 	await call("tasks.bind", { id: talk, kind: "slack", ref: thread });
@@ -450,6 +471,78 @@ async function checkAsks(mergeRequest: string, thread: string, channel: string):
 		(error: Error) => error.message,
 	);
 	check("an unknown ask is an error", unknown === `No ask 999999 on ${talk}`, unknown);
+}
+
+/** "No reply needed" on a thread: it stops counting until someone else says something new. */
+async function checkSetAside(mergeRequest: string): Promise<void> {
+	interface Threads {
+		threads: { id: string; status: string }[];
+	}
+	const elif = { id: 9, name: "Elif" };
+	const say = (id: number, body: string) =>
+		gitlabDemo.thread.push({ id, body, system: false, type: "DiffNote", resolvable: true, resolved: false, author: elif, created_at: "2026-12-02T12:00:00Z" });
+	const status = (review: Threads) => review.threads.find((one) => one.id === "d1")?.status;
+	// Only the thread's asks are looked at here: no failed pipeline beside them.
+	const { pipeline } = gitlabDemo;
+	const length = gitlabDemo.thread.length;
+	gitlabDemo.pipeline = "success";
+	const { id } = await call<Asked>("tasks.create", { title: "Set aside" });
+	const get = () => call<Asked>("tasks.get", { id });
+	await call("tasks.bind", { id, kind: "gitlab", ref: mergeRequest });
+	say(400, "FYI, nothing to do.");
+	await call("gitlab.poll");
+	const waiting = await get();
+	const at = { ref: mergeRequest, discussion: "d1", note: 400 };
+
+	// A read-only token is enough: nothing is written.
+	await call("gitlab.connect", { address: origin, token: "glpat-test" });
+	const posts = gitlabDemo.awardPosts;
+	const aside = await call<Threads>("gitlab.setAside", at);
+	const quiet = await get();
+	check(
+		"no reply needed settles the ask and sends nothing",
+		waiting.asks.length === 1 && status(aside) === "set-aside" && quiet.asks.length === 0 && quiet.state === "later" && gitlabDemo.awardPosts === posts && gitlabDemo.thread.at(-1)?.id === 400,
+		{ status: status(aside), asks: quiet.asks, state: quiet.state },
+	);
+	await call("gitlab.poll");
+	const polled = await call<Threads>("gitlab.threads", { ref: mergeRequest });
+	const saved = JSON.parse(readFileSync(join(dataDir, "extension-data", "gitlab", "state.json"), "utf8")) as { aside?: Record<string, Record<string, number>> };
+	check("it holds over a poll and is on disk for a restart", status(polled) === "set-aside" && (await get()).asks.length === 0 && saved.aside?.[mergeRequest.toLowerCase()]?.d1 === 400, saved.aside);
+
+	const back = await call<Threads>("gitlab.setAside", { ref: mergeRequest, discussion: "d1", aside: false });
+	check("needs a reply after all brings the ask back", status(back) === "needs-reply" && (await get()).asks.length === 1 && (await get()).state === "waiting");
+
+	await call("gitlab.setAside", at);
+	say(401, "Actually, one question.");
+	await call("gitlab.poll");
+	const again = await get();
+	check("a new comment from someone else needs a reply again", status(await call<Threads>("gitlab.threads", { ref: mergeRequest })) === "needs-reply" && again.asks[0]?.detail?.excerpt === "Actually, one question." && again.state === "waiting", again.asks);
+
+	// The app showed note 400; 401 had arrived since.
+	const stale = await call<Threads>("gitlab.setAside", at);
+	check("a comment you have not seen is not set aside with the rest", status(stale) === "needs-reply" && (await get()).asks.length === 1);
+
+	const react = { ...at, note: 401 };
+	const refused = await call("gitlab.thumbsUp", react).then(
+		() => "resolved",
+		(error: Error) => error.message,
+	);
+	check("a read-only token cannot react, and the thread still waits", refused.startsWith("This token can only read.") && gitlabDemo.awards.length === 0 && (await get()).asks.length === 1, refused);
+	await call("gitlab.connect", { address: origin, token: "glpat-write" });
+	const before = gitlabDemo.awardPosts;
+	const thumbed = await call<Threads>("gitlab.thumbsUp", react);
+	await call("gitlab.poll");
+	check(
+		"a thumbs up is sent once, to the newest note, and sets the thread aside",
+		gitlabDemo.awardPosts === before + 1 && JSON.stringify(gitlabDemo.awards) === JSON.stringify([{ note: 401, name: "thumbsup" }]) && status(thumbed) === "set-aside" && (await get()).asks.length === 0,
+		gitlabDemo.awards,
+	);
+	check("one already given counts as sent", status(await call<Threads>("gitlab.thumbsUp", react)) === "set-aside" && gitlabDemo.awards.length === 1);
+	// Leave the stand-in and the kept marks as the checks after this one expect them.
+	await call("gitlab.setAside", { ref: mergeRequest, discussion: "d1", aside: false });
+	await call("tasks.unbind", { id, kind: "gitlab", ref: mergeRequest });
+	gitlabDemo.thread.length = length;
+	gitlabDemo.pipeline = pipeline;
 }
 
 /** A database from before asks existed opens, keeps its tasks and gains the tables. */

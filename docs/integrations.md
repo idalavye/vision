@@ -2,7 +2,7 @@
 
 GitLab, Slack and Jira connect with a token you create, in **Settings → Tools**. Following is read-only. The only
 things Vision ever writes are the review actions on a GitLab merge request, and each of those is one button you press:
-nothing is sent, resolved or approved on its own. Tokens are kept in the macOS Keychain and handed to the core in memory.
+nothing is sent, reacted to, resolved or approved on its own. Tokens are kept in the macOS Keychain and handed to the core in memory.
 
 None needs a webhook or a public address. Vision asks GitLab and Slack what is new every 30 seconds and Jira every
 60, so it works from behind a firewall. GitLab can also be given a webhook for
@@ -11,8 +11,8 @@ None needs a webhook or a public address. Vision asks GitLab and Slack what is n
 ## What a task is waiting on you for
 
 A task under "Waiting on you" lists why, above its flow. GitLab asks you to reply to each unresolved thread someone else
-spoke in last (**Open thread** takes you to it) and to look at a failed pipeline; the first goes away when you reply or
-the thread resolves, the second when the pipeline passes or the merge request is merged or closed. Slack asks you to
+spoke in last (**Open thread** takes you to it) and to look at a failed pipeline; the first goes away when you reply,
+the thread resolves or you press **No reply needed** on it, the second when the pipeline passes or the merge request is merged or closed. Slack asks you to
 answer a followed thread whose newest message is someone else's, until you post there, and to read each related channel
 message. Jira asks you to answer a comment that mentions you, and to look at an issue of yours that someone
 reopened. **Done** and **Not needed** take a line off the list and send nothing. When the last one goes, the task returns
@@ -53,8 +53,12 @@ order: the lines each one is about, what was said, and a reply box.
   instruction ("shorter", "ask for a test"). A draft is kept beside its thread until you send or discard it.
 - **Send to GitLab** posts the reply to that thread. **Resolve thread** and **Approve** do what they say, and
   **Revoke approval** takes an approval back.
+- **No reply needed**, or **N**, is for a thread that asks nothing of you. It stops counting as waiting and you move to
+  the next one that does. It is kept on this computer; nothing is sent. **Needs a reply after all** takes it back, and
+  a new comment from someone else does too.
+- **Send 👍 to GitLab** reacts to the thread's newest comment, then does the same.
 
-Those four buttons are the only things that write to GitLab, and they need a token with the **api** scope instead of
+Send, Send 👍, Resolve (or Reopen) and Approve (or Revoke) are the only things that write to GitLab, and they need a token with the **api** scope instead of
 read_api. With a read-only token they answer "This token can only read" and send nothing.
 
 ### Instant updates (optional)

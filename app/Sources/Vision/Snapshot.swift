@@ -130,6 +130,14 @@ enum Snapshotter {
                 write(host.superview ?? host, to: folder.appendingPathComponent("\(name)-\(suffix).png"))
             }
 
+            // Review on a thread that waits for a reply, then on one set aside.
+            model.route = .review("T-6", MRReview.sample.ref)
+            for (name, thread) in [("review-needs-reply", "d2"), ("review-set-aside", "d5")] {
+                model.reviewThread = thread
+                try? await Task.sleep(for: .milliseconds(500))
+                write(host.superview ?? host, to: folder.appendingPathComponent("\(name)-\(suffix).png"))
+            }
+
             // A task whose session can take a prompt.
             if let task = model.tasks.first(where: { $0.bindings.contains { $0.ref == "review PAY-1312" } }) {
                 await model.open(task.id)
