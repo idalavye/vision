@@ -1,5 +1,5 @@
 /** Small things the service extensions (GitLab, Slack) share. */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
 
@@ -28,7 +28,10 @@ export function loadJson<T>(file: string, fallback: T): T {
 }
 
 export function saveJson(file: string, value: unknown): void {
-	writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+	// Written beside the file and moved into place: a reader, or a crash, never meets half a file.
+	const half = `${file}.${process.pid}.tmp`;
+	writeFileSync(half, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+	renameSync(half, file);
 }
 
 export const param = (params: Record<string, unknown>, key: string): string => (typeof params[key] === "string" ? (params[key] as string).trim() : "");
