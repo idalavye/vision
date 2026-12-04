@@ -79,8 +79,14 @@ export interface SessionProvider {
 	list(): AgentSession[];
 }
 
-/** What a tool gives the assistant. `isError` marks it as one that did not work. */
-export type ToolOutput = string | { text: string; isError?: boolean };
+/** A piece of a tool's answer: words, or a picture as base64. */
+export type ToolContent = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
+
+/**
+ * What a tool gives the assistant. `isError` marks it as one that did not work. With `content`, the tool has already kept
+ * it to a size a model can take; `structured` is what a code mode script gets, for a tool with a `structuredSchema`.
+ */
+export type ToolOutput = string | { text: string; isError?: boolean } | { content: ToolContent[]; isError?: boolean; structured?: unknown };
 
 /**
  * Something the chat assistant can call. The engineer sees a line in the chat for every call.
@@ -103,6 +109,10 @@ export interface AssistantTool {
 	run(args: Record<string, unknown>, signal?: AbortSignal): ToolOutput | Promise<ToolOutput>;
 	/** Lets the engineer say "always allow" for a tool that is not `readOnly`. Without it, every call asks. */
 	always?: { allowed(): boolean; remember(): void };
+	/** Groups the tools a code mode script finds: one name for one service's tools, with a line about them. */
+	namespace?: { name: string; description: string };
+	/** JSON Schema of the `structured` value this tool's answers carry. Without it, a script gets the text. */
+	structuredSchema?: Record<string, unknown>;
 }
 
 export interface WebhookRequest {

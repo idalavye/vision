@@ -10,7 +10,7 @@ import type { AssistantTool } from "../../api.js";
 import { Calls, type Decision, type ToolCallView, type Turn } from "./calls.js";
 import { CODE_TOOL, codeExtension } from "./codemode.js";
 import { type ActiveConnection, PROVIDERS } from "./connection.js";
-import { hasImages, localModelSees, replayed } from "./images.js";
+import { hasImages, hasToolImages, localModelSees, replayed } from "./images.js";
 
 /** A message to the assistant: words, or words and images. */
 export type Input = string | (TextContent | ImageContent)[];
@@ -127,7 +127,7 @@ export class Assistant {
 					hook(GenerationTask, {
 						beforeRequest: async ({ messages }) => {
 							if (!assistant) return undefined;
-							const blind = assistant.refusedHistory || (messages.some(hasImages) && !(await assistant.takesImages()));
+							const blind = assistant.refusedHistory || (messages.some((message) => hasImages(message) || hasToolImages(message)) && !(await assistant.takesImages()));
 							const sent = replayed(messages, blind);
 							assistant.carriedEarlier = sent.carriesEarlier;
 							return { messages: sent.messages };

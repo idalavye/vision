@@ -324,7 +324,7 @@ writeFileSync(join(dataDir, "extensions", "broken.js"), "export default function
 // Pieces: no agent is started, and git reads none of your settings.
 const pieces = { VISION_PIECE_RUNNER: "stand-in", VISION_PIECES_POLL_MS: "50", VISION_SHELL_ENV: "off", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 const child = spawn(process.execPath, [join(here, "main.js")], {
-	env: { ...process.env, ...pieces, VISION_PI_AGENT_DIR: piAgentDir, VISION_PI_SESSIONS_DIR: piSessionsDir, VISION_PI_LINK: "", VISION_DATA_DIR: dataDir, VISION_HOOKS_PORT: "0", VISION_ANTHROPIC_URL: origin, VISION_SLACK_URL: `${origin}/slack`, VISION_GITLAB_POLL_MS: "3600000", VISION_SLACK_POLL_MS: "3600000", VISION_JIRA_POLL_MS: "3600000" },
+	env: { ...process.env, ...pieces, VISION_PI_AGENT_DIR: piAgentDir, VISION_PI_SESSIONS_DIR: piSessionsDir, VISION_PI_LINK: "", VISION_DATA_DIR: dataDir, VISION_HOOKS_PORT: "0", VISION_ANTHROPIC_URL: origin, VISION_SLACK_URL: `${origin}/slack`, VISION_GITLAB_POLL_MS: "3600000", VISION_SLACK_POLL_MS: "3600000", VISION_JIRA_POLL_MS: "3600000", VISION_MCP_RETRY_MS: "60" },
 	stdio: ["pipe", "pipe", "inherit"],
 });
 

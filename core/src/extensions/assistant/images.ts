@@ -56,6 +56,9 @@ function without(message: Message & { role: "user" }, note: string): Message {
 export const hasImages = (message: Message): message is Message & { role: "user"; content: (TextContent | ImageContent)[] } =>
 	message.role === "user" && Array.isArray(message.content) && message.content.some((part) => part.type === "image");
 
+/** A tool's answer with a picture in it, such as one from an MCP server. */
+export const hasToolImages = (message: Message): boolean => message.role === "toolResult" && message.content.some((part) => part.type === "image");
+
 /**
  * The history as one request sends it. The newest message always keeps its images. An earlier one loses them when it
  * was never answered (so images a service refused are not sent again with every later message), when the model cannot
@@ -90,6 +93,22 @@ export function replayed(messages: readonly Message[], blind: boolean): { messag
 			}
 			carriesEarlier = true;
 		}
+		count += images.length;
+		size += bytes;
+	}
+	// Pictures tools returned: the newest that fit, and none for a model that cannot read them.
+	for (let at = result.length - 1; at >= 0; at--) {
+		const message = result[at]!;
+		if (message.role !== "toolResult" || !hasToolImages(message)) continue;
+		const images = message.content.filter((part): part is ImageContent => part.type === "image");
+		const bytes = images.reduce((sum, image) => sum + image.data.length, 0);
+		if (blind || count + images.length > REPLAY_IMAGES || size + bytes > REPLAY_BASE64) {
+			const words = message.content.filter((part): part is TextContent => part.type === "text");
+			result[at] = { ...message, content: [...words, { type: "text", text: blind ? "(images this model cannot read)" : "(earlier images, no longer sent)" }] };
+			continue;
+		}
+		// So that a service which refuses them is asked once more without.
+		carriesEarlier = true;
 		count += images.length;
 		size += bytes;
 	}

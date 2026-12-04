@@ -12,6 +12,7 @@ struct SlashCommand {
 
     static let all: [SlashCommand] = [
         SlashCommand(name: "model", hint: "Switch the assistant's model", menu: SlashMenu.models),
+        SlashCommand(name: "prompt", hint: "Use a prompt from an MCP server", menu: SlashMenu.prompts),
     ]
 
     private static func parts(_ text: String) -> (name: String, rest: String?)? {
@@ -47,6 +48,8 @@ struct SlashRow: Identifiable {
         case write(String)
         /// Does the thing, and says why when it could not.
         case run(@MainActor (AppModel) async -> String?)
+        /// Fetches text for the box, or says why not. Nothing is sent.
+        case fill(@MainActor (AppModel) async -> (text: String?, problem: String?))
     }
 
     let id: String
@@ -249,7 +252,7 @@ struct SlashMenuView: View {
         .overlay(RoundedRectangle(cornerRadius: P.Radius.base).strokeBorder(P.border))
         .shadow(color: .black.opacity(0.16), radius: 12, y: 4)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(menu.id == "model" ? "Models" : "Commands")
+        .accessibilityLabel(menu.id == "model" ? "Models" : menu.id == "prompt" ? "Prompts" : "Commands")
     }
 
     private func line(_ row: SlashRow) -> some View {

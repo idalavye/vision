@@ -173,7 +173,7 @@ concurrently and each reply carries its request's `id`.
 | `connection.clear` | assistant | Stops using the connection. |
 | `chat.send` | assistant | `{ text, images?, requestId? }` → `{ text, submissionId }`. `images` is a list of `{ mimeType, data }`, the data in base64; `text` may be empty when there are images. See [Images in chat](#images-in-chat). The assistant may change a task's state on the way. |
 | `chat.allow` | assistant | `{ callId, decision }`. The engineer's answer to a tool call that is waiting. See [assistant.md](assistant.md). |
-| `mcp.status`, `mcp.reload`, `mcp.setToken`, `mcp.askAgain` | mcp | The servers in `mcp.json`, their state and tools. See [assistant.md](assistant.md#mcp-servers). |
+| `mcp.status`, `mcp.reload`, `mcp.save`, `mcp.signIn`, `mcp.prompt` and others | mcp | The servers in `mcp.json`: state, secrets, sign-in, switches, prompts. See [assistant.md](assistant.md#mcp-servers). |
 | `skills.list` | skills | `{ folder, skills: [{ name, description, error }] }` |
 | `chat.setCodeMode` | assistant | `{ on }` → `{ on }`. The app keeps the setting. See [assistant.md](assistant.md#code-mode). |
 | `webhooks.info` | webhooks | `{ url, token }` for the custom webhook. |

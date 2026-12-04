@@ -1,93 +1,74 @@
 /**
- * MCP servers you add yourself, in `<data folder>/mcp.json`:
+ * MCP servers you add yourself, in `<data folder>/mcp.json` (see config.ts for its shape) or under Settings.
  *
- *     { "servers": {
- *         "tracker": { "command": "npx", "args": ["-y", "some-server"], "env": { "REGION": "eu" }, "tokenEnv": "TRACKER_TOKEN" },
- *         "docs": { "url": "https://example.com/mcp", "token": true }
- *     } }
+ * A server's tools are offered to the chat assistant, and so are two tools that read its resources. A tool the server
+ * marks read-only runs without asking; every other waits for the engineer, who may allow it once or always. Prompts are
+ * offered to the engineer, for the message box.
  *
- * No token is written there. `tokenEnv` (a program) or `token` (an address) says one is needed; the app keeps it in the
- * Keychain and hands it over with `mcp.setToken`, and it lives only in memory here.
- *
- * A server's tools are offered to the chat assistant. One the server marks read-only runs without asking; every other
- * waits for the engineer, who may allow it once or always.
+ * Secrets and sign-ins are the app's to keep: it hands them over with `mcp.setSecrets` and `mcp.setOAuth`, and takes a
+ * renewed sign-in back with `mcp.takeCredentials`. They live only in memory here.
  */
-import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { createMcpResultSchema, createMcpToolName, mcpNamespace, mcpServerSummary, McpSessionExpiredError, normalizeMcpInputSchema, type Tool } from "@earendil-works/pi-mcp";
+import { createMcpAuthProvider, McpOAuthAuthorizationRequiredError, type OAuthChallenge } from "@earendil-works/pi-mcp/oauth";
 import type { AssistantTool, VisionAPI } from "../../api.js";
-import { clip, loadJson, message, param, saveJson, serviceAddress } from "../shared.js";
-import { asText, McpClient, type McpTool, type Where } from "./client.js";
+import { arg, clip, loadJson, message, param, saveJson, takes } from "../shared.js";
+import { OAuthStore, signIn } from "./auth.js";
+import { Connection, explain, permanent, transportFor } from "./client.js";
+import { describe, editable, edited, type Edit, type Entry, oauthSettings, readEntries, resolved, signsIn, slots, targetOf, writeEntry, wrong } from "./config.js";
+import { masked, Outputs, promptText, READ_OUTPUT, READ_RESOURCE, resourceAnswer, textAnswer, toolAnswer } from "./content.js";
 
-interface Definition {
-	command?: string;
-	args?: string[];
-	env?: Record<string, string>;
-	cwd?: string;
-	url?: string;
-	tokenEnv?: string;
-	token?: boolean;
-	headers?: unknown;
-}
+type State = "connecting" | "connected" | "needs-token" | "needs-sign-in" | "failed" | "disabled";
 
-type State = "starting" | "ready" | "needs-token" | "error";
+/** The first wait before trying a server again; each one after is twice as long. */
+const RETRY = Number(process.env.VISION_MCP_RETRY_MS) || 1_000;
+const RETRIES = 6;
+/** A connection that lasted this long was a good one: the next failure starts the count again. */
+const STEADY = RETRY * 30;
+
+const SIGN_IN_FIRST = "Sign in to this server under Settings → MCP servers.";
 
 interface Server {
 	name: string;
-	definition: Definition;
-	/** What a saved token and a standing "always allow" belong to. A changed command or address loses both. */
+	entry: Entry;
+	/** The entry as written, to tell whether a reload changed it. */
+	written: string;
 	target: string;
+	/** Why the entry cannot be used. */
+	invalid: string | undefined;
 	state: State;
 	error: string | null;
-	tools: McpTool[];
-	client?: McpClient;
+	retrying: boolean;
 	/** In memory only. Never logged, stored or reported. */
-	token?: string;
+	secrets: Map<string, string>;
+	oauth: OAuthStore;
+	challenge?: OAuthChallenge;
+	signingIn?: AbortController;
+	connection?: Connection;
 	/** Which attempt to connect is current, so a slow old one is dropped. */
 	attempt: number;
-}
-
-const NAME = /^[a-z][a-z0-9-]{0,23}$/;
-const SECRET = /token|secret|passw|api_?key|credential|authorization/i;
-
-const needsToken = (definition: Definition) => Boolean(definition.url ? definition.token : definition.tokenEnv);
-
-/** One line saying what would be run or reached. */
-const describe = (d: Definition) => (d.url ? d.url : [d.command, ...(d.args ?? [])].join(" "));
-
-const targetOf = (d: Definition) => createHash("sha256").update(JSON.stringify([d.url ?? null, d.command ?? null, d.args ?? [], d.env ?? {}, d.cwd ?? null, d.tokenEnv ?? null])).digest("hex").slice(0, 16);
-
-/** Why a definition cannot be used, or nothing. */
-function wrong(definition: Definition): string | undefined {
-	if (!definition || typeof definition !== "object") return "It needs a “command” or a “url”.";
-	if (Boolean(definition.command) === Boolean(definition.url)) return "It needs either a “command” or a “url”.";
-	if (definition.headers !== undefined || Object.keys(definition.env ?? {}).some((name) => SECRET.test(name))) {
-		return "Don't write tokens in mcp.json. Name a program's variable in “tokenEnv”, or set “token”: true for an address, and add the token in Settings.";
-	}
-	if (definition.args !== undefined && !(Array.isArray(definition.args) && definition.args.every((a) => typeof a === "string"))) return "“args” must be a list of words.";
-	if (definition.url) {
-		try {
-			serviceAddress(definition.url, "");
-			const url = new URL(definition.url);
-			if (url.username || url.password || [...url.searchParams.keys()].some((key) => SECRET.test(key))) return "Don't write tokens in the address. Set “token”: true and add it in Settings.";
-		} catch (error) {
-			return message(error);
-		}
-	}
-	return undefined;
+	retries: number;
+	timer?: NodeJS.Timeout;
+	connectedAt?: number;
 }
 
 export default function mcp(vision: VisionAPI): void {
 	const file = join(vision.home, "mcp.json");
 	const allowedFile = join(vision.dataDir, "allowed.json");
+	const offFile = join(vision.dataDir, "disabled-tools.json");
 	const allowed = loadJson<Record<string, { target: string; tools: string[] }>>(allowedFile, {});
+	const off = loadJson<Record<string, string[]>>(offFile, {});
+	const outputs = new Outputs(join(vision.dataDir, "output"));
 	let servers: Server[] = [];
 	let problem: string | null = null;
+	let stopping = false;
 
 	const changed = () => vision.notify("mcp.changed", {});
-	/** A server's own words, with the token it was given taken out. */
-	const safe = (server: Server, text: string) => (server.token ? text.split(server.token).join("•••") : text);
+	/** Everything about a server that must never be shown. */
+	const secretsOf = (server: Server) => [...server.secrets.values(), ...server.oauth.secrets()].filter((secret) => secret.length >= 4);
+	/** A server's own words, with the secrets it was given taken out. */
+	const safe = (server: Server, text: string) => masked(text, secretsOf(server));
 
 	function isAllowed(server: Server, tool: string): boolean {
 		const entry = allowed[server.name];
@@ -101,180 +82,483 @@ export default function mcp(vision: VisionAPI): void {
 		changed();
 	}
 
-	function drop(server: Server): void {
+	const isOff = (server: Server, tool: string) => off[server.name]?.includes(tool) === true;
+
+	const missing = (server: Server) => slots(server.entry).filter((slot) => !server.secrets.has(slot));
+
+	/** Ends what is running or waiting for a server. */
+	async function drop(server: Server): Promise<void> {
 		server.attempt += 1;
-		server.client?.close();
-		delete server.client;
-		server.tools = [];
+		clearTimeout(server.timer);
+		server.retrying = false;
+		const { connection } = server;
+		delete server.connection;
+		delete server.connectedAt;
+		await connection?.close();
 	}
 
-	function fail(server: Server, why: string): void {
-		drop(server);
-		server.state = "error";
-		server.error = clip(safe(server, why), 400);
-		vision.log(`server ${server.name}: ${server.error}`);
+	function settle(server: Server, state: State, error: string | null = null): void {
+		server.state = state;
+		server.error = error === null ? null : clip(safe(server, error), 400);
+		if (server.error) vision.log(`server ${server.name}: ${server.error}`);
 		changed();
 	}
 
-	/** Never throws and is never waited for by anything that matters: a server that cannot start only says so. */
+	/** Says what went wrong and, unless trying again cannot help, tries again after a growing wait. */
+	function fail(server: Server, why: string, again: boolean): void {
+		if (server.connectedAt && Date.now() - server.connectedAt > STEADY) server.retries = 0;
+		void drop(server);
+		if (!again || stopping) return settle(server, "failed", why);
+		if (server.retries >= RETRIES) return settle(server, "failed", `${why} Press Reconnect to try again.`);
+		const wait = RETRY * 2 ** server.retries;
+		server.retries += 1;
+		settle(server, "failed", why);
+		server.retrying = true;
+		server.timer = setTimeout(() => void start(server), wait);
+		server.timer.unref();
+	}
+
+	/** Never throws: a server that cannot start only says so. */
 	async function start(server: Server): Promise<void> {
-		drop(server);
+		await drop(server);
 		const attempt = server.attempt;
-		const d = server.definition;
-		server.error = null;
-		if (needsToken(d) && !server.token) {
-			server.state = "needs-token";
-			return changed();
-		}
-		server.state = "starting";
-		changed();
-		const where: Where = d.url
-			? { url: d.url, ...(server.token ? { token: server.token } : {}) }
-			: {
-					command: (d.command as string).replace(/^~(?=\/)/, homedir()),
-					args: d.args ?? [],
-					env: { ...d.env, ...(d.tokenEnv && server.token ? { [d.tokenEnv]: server.token } : {}) },
-					...(d.cwd ? { cwd: d.cwd.replace(/^~(?=\/|$)/, homedir()) } : {}),
-				};
-		const current = () => attempt === server.attempt;
+		const current = () => attempt === server.attempt && servers.includes(server);
+		if (server.invalid) return settle(server, "failed", server.invalid);
+		if (server.entry.enabled === false) return settle(server, "disabled");
+		if (missing(server).length > 0) return settle(server, "needs-token");
+		settle(server, "connecting");
+		const { entry } = server;
 		try {
-			const client = await McpClient.connect(where, {
-				changed: () => {
-					if (!current()) return;
-					void server.client?.tools().then((tools) => {
-						if (current()) server.tools = tools;
-						changed();
-					}, () => undefined);
+			const where = resolved(entry, server.secrets);
+			const auth =
+				"url" in where && signsIn(entry)
+					? createMcpAuthProvider({
+							serverUrl: where.url as string,
+							store: server.oauth,
+							clientName: "Vision",
+							settings: () => oauthSettings(entry, server.secrets),
+							onChallenge: (challenge) => {
+								server.challenge = challenge;
+							},
+						})
+					: undefined;
+			const connection = await Connection.open(
+				transportFor({ ...where, ...(auth ? { auth } : {}) } as Parameters<typeof transportFor>[0]),
+				{
+					...("cwd" in where && where.cwd ? { root: where.cwd } : {}),
+					...(entry.protocol === "2026-07-28" ? { protocol: entry.protocol } : {}),
+					...(entry.timeout ? { timeout: entry.timeout * 1000 } : {}),
 				},
-				ended: (why) => {
-					if (current() && server.client) fail(server, why);
+				{
+					changed: () => {
+						if (current()) changed();
+					},
+					ended: (why) => {
+						if (current() && server.connection) fail(server, why, true);
+					},
 				},
-			});
-			if (!current()) return client.close();
-			server.client = client;
-			const tools = await client.tools();
-			if (!current()) return;
-			server.tools = tools;
-			server.state = "ready";
-			changed();
+			);
+			if (!current()) return void connection.close();
+			server.connection = connection;
+			server.connectedAt = Date.now();
+			settle(server, "connected");
 		} catch (error) {
-			if (current()) fail(server, message(error));
+			if (!current()) return;
+			if (error instanceof McpOAuthAuthorizationRequiredError) return settle(server, "needs-sign-in");
+			fail(server, explain(error, entry.command), !permanent(error));
 		}
 	}
 
-	/** Reads the file again and starts what it names. A token already given stays with an unchanged server. */
-	function load(): Promise<unknown> {
-		const before = new Map(servers.map((server) => [server.name, server]));
-		for (const server of servers) drop(server);
-		servers = [];
+	/** Starts a server the engineer asked for: the count of failures begins again. */
+	function connect(server: Server): Promise<void> {
+		server.retries = 0;
+		return start(server);
+	}
+
+	/**
+	 * Reads the file again. With `all`, every server is started afresh; otherwise only those whose entry changed. Secrets
+	 * and sign-ins stay with a server whose command or address is the same.
+	 */
+	async function load(all: boolean): Promise<void> {
+		let entries: [string, Entry][] = [];
 		problem = null;
-		let defined: Record<string, Definition> = {};
 		if (existsSync(file)) {
 			try {
-				const parsed = JSON.parse(readFileSync(file, "utf8")) as { servers?: unknown };
-				if (!parsed.servers || typeof parsed.servers !== "object") throw new Error("It needs a “servers” object.");
-				defined = parsed.servers as Record<string, Definition>;
+				entries = readEntries(file);
 			} catch (error) {
-				problem = `mcp.json could not be read: ${message(error)}`;
+				problem = message(error);
 			}
 		}
-		for (const [name, definition] of Object.entries(defined)) {
-			const target = targetOf(definition ?? {});
-			const server: Server = { name, definition, target, state: "starting", error: null, tools: [], attempt: 0 };
-			const kept = before.get(name);
-			if (kept?.token && kept.target === target) server.token = kept.token;
-			servers.push(server);
-		}
+		const before = new Map(servers.map((server) => [server.name, server]));
+		const namespaces = new Set<string>();
+		const starting: Server[] = [];
+		servers = entries.map(([name, entry]) => {
+			const written = JSON.stringify(entry);
+			const old = before.get(name);
+			if (old && !all && old.written === written) {
+				namespaces.add(mcpNamespace(name));
+				return old;
+			}
+			const target = targetOf(entry);
+			const kept = old && old.target === target ? old : undefined;
+			const taken = namespaces.has(mcpNamespace(name));
+			namespaces.add(mcpNamespace(name));
+			const server: Server = {
+				name,
+				entry,
+				written,
+				target,
+				invalid: wrong(name, entry) ?? (taken ? "Another server's name differs only in dashes and underscores. Rename one." : undefined),
+				state: "connecting",
+				error: null,
+				retrying: false,
+				secrets: kept?.secrets ?? new Map(),
+				oauth: kept?.oauth ?? new OAuthStore(() => vision.notify("mcp.credentials", {})),
+				attempt: 0,
+				retries: 0,
+			};
+			starting.push(server);
+			return server;
+		});
+		const dropped = [...before.values()].filter((server) => !servers.includes(server));
+		for (const server of dropped) server.signingIn?.abort();
+		await Promise.all(dropped.map(drop));
 		changed();
-		return Promise.all(
-			servers.map((server) => {
-				const why = NAME.test(server.name) ? wrong(server.definition) : "A server's name is lower-case letters, digits and dashes, at most 24.";
-				if (!why) return start(server);
-				server.state = "error";
-				server.error = why;
-				return undefined;
+		await Promise.all(starting.map(start));
+	}
+
+	/** A connected server, or a sentence for the model saying why not. */
+	function connected(name: string): Server & { connection: Connection } {
+		const server = servers.find((candidate) => candidate.name === name);
+		if (!server) throw new Error(`There is no MCP server called ${name}.`);
+		if (server.state === "needs-sign-in") throw new Error(`The ${name} server needs you to sign in. ${SIGN_IN_FIRST}`);
+		if (!server.connection) throw new Error(`The ${name} server is not running.${server.error ? ` ${server.error}` : ""}`);
+		return server as Server & { connection: Connection };
+	}
+
+	/** Asks a server for something, and keeps its state true to what happened. */
+	async function ask<T>(name: string, request: (connection: Connection) => Promise<T>, retried = false): Promise<T> {
+		const server = connected(name);
+		try {
+			return await request(server.connection);
+		} catch (error) {
+			if (error instanceof McpOAuthAuthorizationRequiredError) {
+				await drop(server);
+				settle(server, "needs-sign-in");
+				throw new Error(`The ${name} server needs you to sign in again. ${SIGN_IN_FIRST}`);
+			}
+			// The server turned the request away without running it, so a new session may send it again.
+			if (error instanceof McpSessionExpiredError && !retried) {
+				await connect(server);
+				return ask(name, request, true);
+			}
+			const why = safe(server, explain(error));
+			if (error instanceof TypeError) fail(server, why, true);
+			throw new Error(why);
+		}
+	}
+
+	/** The names the assistant knows each connected server's tools by. */
+	function named(): { server: Server; tool: Tool; name: string }[] {
+		const taken = new Set<string>();
+		return servers.flatMap((server) =>
+			(server.connection?.listing.tools ?? []).map((tool) => {
+				const name = createMcpToolName(server.name, tool.name, (candidate) => taken.has(candidate));
+				taken.add(name);
+				return { server, tool, name };
 			}),
 		);
 	}
 
-	const toolName = (server: Server, tool: McpTool) => `${server.name}__${tool.name}`.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64);
+	function serverTools(): AssistantTool[] {
+		return named()
+			.filter(({ server, tool }) => !isOff(server, tool.name))
+			.map(({ server, tool, name }): AssistantTool => {
+				const summary = safe(server, mcpServerSummary(server.entry.description, undefined));
+				return {
+					name,
+					description: clip(`From the ${server.name} server. ${safe(server, tool.description ?? "")}`, 1_000),
+					parameters: normalizeMcpInputSchema(withoutDialect(tool.inputSchema ?? {})),
+					readOnly: tool.annotations?.readOnlyHint === true,
+					title: () => `${server.name}: ${tool.name}`,
+					namespace: { name: mcpNamespace(server.name), description: clip(summary || `Tools of the ${server.name} MCP server.`, 200) },
+					structuredSchema: createMcpResultSchema(undefined),
+					always: { allowed: () => isAllowed(server, tool.name), remember: () => allow(server, tool.name, true) },
+					run: async (args, signal) => {
+						const result = await ask(server.name, (connection) => connection.call(tool.name, args, signal));
+						return toolAnswer(server.name, result, secretsOf(server), outputs);
+					},
+				};
+			});
+	}
 
-	vision.registerTools(() =>
-		servers
-			.filter((server) => server.state === "ready")
-			.flatMap((server) =>
-				server.tools.map((tool): AssistantTool => {
-					const readOnly = tool.annotations?.readOnlyHint === true;
-					const { $schema: _, ...schema } = tool.inputSchema ?? {};
-					return {
-						name: toolName(server, tool),
-						description: clip(`From the ${server.name} server. ${tool.description ?? ""}`, 1_000),
-						parameters: schema.type === "object" ? schema : { type: "object", properties: {} },
-						readOnly,
-						title: () => `${server.name}: ${tool.name}`,
-						always: { allowed: () => isAllowed(server, tool.name), remember: () => allow(server, tool.name, true) },
-						run: async (args, signal) => {
-							if (!server.client) throw new Error(`The ${server.name} server is not running.`);
-							try {
-								const result = await server.client.run(tool.name, args, signal);
-								return { text: safe(server, asText(result)), isError: result.isError === true };
-							} catch (error) {
-								throw new Error(safe(server, message(error)));
-							}
-						},
-					};
-				}),
-			),
-	);
+	/** The servers that offer resources, or the one named. */
+	function holding(name: string): Server[] {
+		if (name) return [connected(name)];
+		return servers.filter((server) => server.connection?.listing.offersResources);
+	}
 
-	const status = () => ({
-		file,
-		problem,
-		servers: servers.map((server) => ({
+	function listResources(name: string): string {
+		const found = holding(name).map((server) => {
+			const { resources, templates } = server.connection!.listing;
+			const line = (uri: string, item: { name: string; mimeType?: string; description?: string }) =>
+				`- ${uri} “${item.name}”${item.mimeType ? ` (${item.mimeType})` : ""}${item.description ? `: ${clip(item.description, 200)}` : ""}`;
+			return safe(
+				server,
+				[
+					`Server ${server.name}:`,
+					...(resources.length === 0 ? ["- no resources listed"] : resources.map((resource) => line(resource.uri, resource))),
+					...(templates.length === 0 ? [] : ["Templates (fill the {parts} in, then read the address):", ...templates.map((template) => line(template.uriTemplate, template))]),
+				].join("\n"),
+			);
+		});
+		return found.join("\n\n") || "No connected server offers resources.";
+	}
+
+	function sharedTools(): AssistantTool[] {
+		const tools: AssistantTool[] = [];
+		const holders = servers.filter((server) => server.connection?.listing.offersResources).map((server) => server.name);
+		if (holders.length > 0) {
+			tools.push(
+				{
+					name: "list_mcp_resources",
+					description: `List the resources and resource templates of MCP servers (${holders.join(", ")}). Give a server to list only its own.`,
+					parameters: { type: "object", properties: { server: { type: "string" } }, additionalProperties: false },
+					readOnly: true,
+					title: (args) => (arg(args, "server") ? `${arg(args, "server")}: list resources` : "List MCP resources"),
+					run: async (args) => ({ content: await textAnswer(listResources(arg(args, "server")), outputs) }),
+				},
+				{
+					name: READ_RESOURCE,
+					description: "Read one resource of an MCP server, by its address (uri) as listed, or as filled in from a template.",
+					parameters: takes({ server: "The server's name.", uri: "The resource's address." }),
+					readOnly: true,
+					title: (args) => `${arg(args, "server")}: read ${clip(arg(args, "uri"), 80)}`,
+					run: async (args, signal) => {
+						const name = arg(args, "server");
+						const result = await ask(name, (connection) => connection.read(arg(args, "uri"), signal));
+						return { content: await resourceAnswer(name, result.contents ?? [], secretsOf(connected(name)), outputs) };
+					},
+				},
+			);
+		}
+		if (!outputs.empty || servers.some((server) => server.connection)) {
+			tools.push({
+				name: READ_OUTPUT,
+				description: "Read a part of a long answer an MCP server gave, from the file the answer names. offset and limit count characters.",
+				parameters: {
+					type: "object",
+					properties: { file: { type: "string" }, offset: { type: "integer" }, limit: { type: "integer" } },
+					required: ["file"],
+					additionalProperties: false,
+				},
+				readOnly: true,
+				title: () => "Read a saved MCP answer",
+				run: (args) => outputs.read(arg(args, "file"), Number(args.offset ?? 0), Number(args.limit ?? 0)),
+			});
+		}
+		return tools;
+	}
+
+	vision.registerTools(() => [...serverTools(), ...sharedTools()]);
+
+	function view(server: Server) {
+		const listing = server.connection?.listing;
+		const hide = (text: string) => clip(safe(server, text), 200);
+		return {
 			name: server.name,
-			kind: server.definition?.url ? "address" : "program",
-			runs: server.definition ? describe(server.definition) : "",
+			kind: server.entry.url ? "address" : "program",
+			runs: describe(server.entry),
 			target: server.target,
-			needsToken: Boolean(server.definition && needsToken(server.definition)),
 			state: server.state,
 			error: server.error,
-			tools: server.tools.map((tool) => ({
+			retrying: server.retrying,
+			enabled: server.entry.enabled !== false,
+			secrets: slots(server.entry).map((slot) => ({ slot, set: server.secrets.has(slot) })),
+			signsIn: !server.invalid && signsIn(server.entry),
+			signedIn: server.oauth.signedIn,
+			signingIn: server.signingIn !== undefined,
+			tools: (listing?.tools ?? []).map((tool) => ({
 				name: tool.name,
-				description: clip(tool.description ?? "", 200),
+				description: hide(tool.description ?? ""),
 				access: tool.annotations?.readOnlyHint === true ? "reads" : isAllowed(server, tool.name) ? "always" : "asks",
+				enabled: !isOff(server, tool.name),
 			})),
-		})),
-	});
+			resources: (listing?.resources.length ?? 0) + (listing?.templates.length ?? 0),
+			prompts: (listing?.prompts ?? []).map((prompt) => ({
+				name: prompt.name,
+				description: hide(prompt.description ?? prompt.title ?? ""),
+				arguments: (prompt.arguments ?? []).map((argument) => ({ name: argument.name, required: argument.required === true })),
+			})),
+		};
+	}
 
-	const named = (p: Record<string, unknown>) => {
-		const server = servers.find((candidate) => candidate.name === param(p, "name"));
-		if (!server) throw new Error("mcp.json has no such server.");
-		return server;
+	const status = () => ({ file, problem, servers: servers.map(view) });
+
+	const server = (p: Record<string, unknown>) => {
+		const found = servers.find((candidate) => candidate.name === param(p, "name"));
+		if (!found) throw new Error("mcp.json has no such server.");
+		return found;
+	};
+	/** The app says which command or address it saved a secret for, so an edited entry does not receive it. */
+	const same = (p: Record<string, unknown>) => {
+		const found = server(p);
+		if (param(p, "target") !== found.target) throw new Error("This server's entry changed. Add its secrets again.");
+		return found;
 	};
 
 	vision.registerMethod("mcp.status", status);
 	vision.registerMethod("mcp.reload", async () => {
-		await load();
+		await load(true);
 		return status();
 	});
-	vision.registerMethod("mcp.setToken", async (p) => {
-		const server = named(p);
-		// The app says which server it saved the token for, so an edited file does not receive it.
-		if (param(p, "target") !== server.target) throw new Error("This server's entry changed. Add its token again.");
-		const token = param(p, "token");
-		if (token) server.token = token;
-		else delete server.token;
-		if (!wrong(server.definition)) await start(server);
+	vision.registerMethod("mcp.reconnect", async (p) => {
+		await connect(server(p));
+		return status();
+	});
+	vision.registerMethod("mcp.setSecrets", async (p) => {
+		const found = same(p);
+		const values = typeof p.values === "object" && p.values !== null ? (p.values as Record<string, unknown>) : {};
+		for (const slot of slots(found.entry)) {
+			const value = values[slot];
+			if (typeof value !== "string") continue;
+			if (value.trim()) found.secrets.set(slot, value.trim());
+			else found.secrets.delete(slot);
+		}
+		await connect(found);
+		return status();
+	});
+	vision.registerMethod("mcp.setOAuth", async (p) => {
+		const found = same(p);
+		try {
+			found.oauth.restore(param(p, "state"));
+		} catch {
+			throw new Error("That saved sign-in could not be read. Sign in again.");
+		}
+		await connect(found);
+		return status();
+	});
+	// Only the app can ask: no extension and no tool reaches the app's channel.
+	vision.registerMethod("mcp.takeCredentials", () => ({
+		credentials: servers
+			.filter((candidate) => candidate.oauth.unsaved)
+			.map((candidate) => {
+				candidate.oauth.unsaved = false;
+				return { name: candidate.name, target: candidate.target, state: candidate.oauth.saved() };
+			}),
+	}));
+	vision.registerMethod("mcp.signIn", async (p) => {
+		const found = server(p);
+		if (found.invalid || !signsIn(found.entry)) throw new Error("This server does not sign in this way.");
+		found.signingIn?.abort();
+		const stop = new AbortController();
+		found.signingIn = stop;
+		const over = () => {
+			if (found.signingIn === stop) delete found.signingIn;
+		};
+		try {
+			const flow = await signIn({
+				serverUrl: found.entry.url as string,
+				store: found.oauth,
+				settings: oauthSettings(found.entry, found.secrets),
+				...(found.challenge ? { challenge: found.challenge } : {}),
+				signal: stop.signal,
+			});
+			void flow.finished.then(
+				() => {
+					over();
+					if (!stop.signal.aborted && servers.includes(found)) void connect(found);
+				},
+				(error) => {
+					over();
+					if (!stop.signal.aborted && servers.includes(found)) settle(found, "needs-sign-in", `Signing in did not work: ${message(error)}`);
+				},
+			);
+			changed();
+			return { url: flow.url };
+		} catch (error) {
+			over();
+			throw new Error(`Signing in did not work: ${clip(safe(found, explain(error)), 300)}`);
+		}
+	});
+	vision.registerMethod("mcp.cancelSignIn", (p) => {
+		const found = server(p);
+		found.signingIn?.abort();
+		delete found.signingIn;
+		changed();
+		return status();
+	});
+	vision.registerMethod("mcp.signOut", async (p) => {
+		const found = server(p);
+		found.signingIn?.abort();
+		delete found.signingIn;
+		found.oauth.forget();
+		await connect(found);
 		return status();
 	});
 	vision.registerMethod("mcp.askAgain", (p) => {
-		allow(named(p), param(p, "tool"), false);
+		allow(server(p), param(p, "tool"), false);
 		return status();
 	});
-	vision.on("shutdown", () => {
-		for (const server of servers) drop(server);
+	vision.registerMethod("mcp.setEnabled", async (p) => {
+		const found = server(p);
+		const { enabled: _, ...entry } = found.entry;
+		writeEntry(file, found.name, found.name, p.enabled === true ? entry : { ...entry, enabled: false });
+		await load(false);
+		return status();
+	});
+	vision.registerMethod("mcp.setToolEnabled", (p) => {
+		const found = server(p);
+		const tool = param(p, "tool");
+		off[found.name] = [...(off[found.name] ?? []).filter((name) => name !== tool), ...(p.enabled === true ? [] : [tool])];
+		saveJson(offFile, off);
+		changed();
+		return status();
+	});
+	vision.registerMethod("mcp.entry", (p) => ({ name: server(p).name, ...editable(server(p).entry) }));
+	vision.registerMethod("mcp.save", async (p) => {
+		const previous = param(p, "previous");
+		const name = param(p, "name");
+		const old = servers.find((candidate) => candidate.name === previous);
+		if (previous && !old) throw new Error("mcp.json has no such server.");
+		if (name !== previous && servers.some((candidate) => candidate.name === name)) throw new Error(`There is already a server called ${name}.`);
+		const entry = edited(old?.entry, (p.entry ?? {}) as Partial<Edit>);
+		const why = wrong(name, entry);
+		if (why) throw new Error(why);
+		writeEntry(file, previous || name, name, entry);
+		await load(false);
+		return status();
+	});
+	vision.registerMethod("mcp.remove", async (p) => {
+		const { name } = server(p);
+		writeEntry(file, name, name, null);
+		delete allowed[name];
+		delete off[name];
+		saveJson(allowedFile, allowed);
+		saveJson(offFile, off);
+		await load(false);
+		return status();
+	});
+	// A prompt is only fetched, and shown in the message box: nothing is sent until the engineer sends it.
+	vision.registerMethod("mcp.prompt", async (p) => {
+		const name = param(p, "name");
+		const values = typeof p.arguments === "object" && p.arguments !== null ? (p.arguments as Record<string, unknown>) : {};
+		const args = Object.fromEntries(Object.entries(values).filter((pair): pair is [string, string] => typeof pair[1] === "string"));
+		const messages = await ask(name, (connection) => connection.prompt(param(p, "prompt"), args));
+		return { text: await promptText(name, messages, secretsOf(connected(name)), outputs) };
+	});
+	vision.on("shutdown", async () => {
+		stopping = true;
+		for (const candidate of servers) candidate.signingIn?.abort();
+		await Promise.all(servers.map(drop));
 	});
 
 	// Not awaited: the core does not wait for anyone's server to come up. With no file there is nothing to say.
-	if (existsSync(file)) void load();
+	if (existsSync(file)) void load(true);
+}
+
+/** `$schema` names a dialect some model services refuse. */
+function withoutDialect(schema: Record<string, unknown>): Record<string, unknown> {
+	const { $schema: _, ...rest } = schema;
+	return rest.type === undefined || rest.type === "object" ? rest : {};
 }
