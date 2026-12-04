@@ -211,6 +211,7 @@ enum Snapshotter {
         await history(to: folder, model: model)
         await updates(to: folder, model: model)
         await loginItem(to: folder)
+        await pieces(to: folder, model: model)
         // Last, because it writes into tasks the pictures above show as they were seeded.
         await unread(to: folder, model: model)
         await delete(to: folder, model: model)

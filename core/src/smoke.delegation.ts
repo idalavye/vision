@@ -206,13 +206,21 @@ export async function smokeDelegation({ call, check, dataDir }: Smoke): Promise<
 	check("Discard removes the worktree and keeps the branch", gone.state === "discarded" && !existsSync(third.worktree as string) && git(repo, "branch", "--list", third.branch as string) !== "", gone.note);
 	check("and unbinds its session", !(await full()).bindings.some((b) => b.ref === third.session));
 
+	await add("Merged by you");
+	const own = (await press("start", 4)).pieces[3] as Piece;
+	commit(own.worktree as string, "own.txt", "mine\n");
+	await end(4);
+	git(repo, "merge", "-q", "--no-ff", "-m", "Merged by hand", own.branch as string);
+	const broughtIn = await piece(4);
+	check("a branch you merged yourself says so", broughtIn.note?.startsWith("Its commits are already in main") === true && !broughtIn.actions.includes("merge"), broughtIn.note);
+
 	check("nothing was pushed", git(remote, "show-ref") === pushed);
 
 	await add("Left behind");
-	const fourth = (await press("start", 4)).pieces[3] as Piece;
+	const last = (await press("start", 5)).pieces[4] as Piece;
 	await call("tasks.delete", { id: taskId });
 	await until(() => !(JSON.parse(readFileSync(join(dataDir, "extension-data", "delegation", "pieces.json"), "utf8")) as { pieces: { taskId: string }[] }).pieces.some((p) => p.taskId === taskId));
-	check("deleting the task leaves its worktrees and branches on disk", existsSync(fourth.worktree as string) && git(repo, "branch", "--list", fourth.branch as string) !== "");
+	check("deleting the task leaves its worktrees and branches on disk", existsSync(last.worktree as string) && git(repo, "branch", "--list", last.branch as string) !== "");
 
 	await smokePiRunner(check, root);
 }

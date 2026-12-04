@@ -42,6 +42,8 @@ final class AppModel {
     var sessions: [AgentSession] = []
     /// Which pi sessions can receive, and what they said. Nil when the core has no `pi` extension.
     var piLink: PiLink?
+    /// What each task shown so far is split into, as the core's `delegation` extension reports it.
+    var pieces: [String: TaskPieces] = [:]
     var stream: [FlowEvent] = []
     var sources: [WatchSource] = []
     var current: VTask?
@@ -193,6 +195,7 @@ final class AppModel {
                     if !deletedTasks.contains(id) { throw error }
                 }
             }
+            await loadPieces()
             problem = nil
             loaded = true
             await noticeNews()

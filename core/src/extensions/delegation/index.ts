@@ -43,6 +43,8 @@ interface Piece {
 	repo: string | null;
 	base: string | null;
 	branch: string | null;
+	/** The commit the branch was cut from. */
+	cutFrom: string | null;
 	/** Null before the start and once removed. */
 	worktree: string | null;
 	sessionId: string | null;
@@ -146,7 +148,7 @@ export default function delegation(vision: VisionAPI): void {
 
 	// --- What the app shows ---
 
-	function note(piece: Piece, repo: Repo | undefined, commits: number | null, clean: boolean | null, branchKept: boolean): string | null {
+	function note(piece: Piece, repo: Repo | undefined, commits: number | null, clean: boolean | null, tip: string | null): string | null {
 		const base = piece.base ?? repo?.base;
 		switch (piece.state) {
 			case "drafted":
@@ -161,12 +163,14 @@ export default function delegation(vision: VisionAPI): void {
 				if (piece.test?.state === "stopped") return "Merged, but the tests did not finish. Run them again.";
 				return piece.worktree ? "Merged. Remove the worktree when you no longer need it." : null;
 			case "discarded":
-				return branchKept ? `The branch ${piece.branch} is kept.` : null;
+				return tip ? `The branch ${piece.branch} is kept.` : null;
 			default: {
 				if (piece.conflicts.length > 0) {
 					return "The merge hit conflicts and was undone. Fix the branch in its worktree and merge again, or resolve by hand.";
 				}
 				if (clean === false) return "Waiting on you: the worktree has uncommitted changes. Commit them there before merging, or discard the piece.";
+				// Nothing ahead, yet the branch moved: you brought it in yourself.
+				if (commits === 0 && tip && tip !== piece.cutFrom) return `Its commits are already in ${base}. Discard the piece to remove the worktree.`;
 				if (!commits) {
 					return piece.state === "failed"
 						? "Waiting on you: the session stopped with an error. Start it again, or discard the piece."
@@ -183,7 +187,9 @@ export default function delegation(vision: VisionAPI): void {
 	async function show(piece: Piece) {
 		const repo = kept.repos[piece.taskId];
 		const started = piece.repo !== null && piece.branch !== null;
-		const branchKept = started && (await hasBranch(piece.repo as string, piece.branch as string));
+		const found = started ? await git(piece.repo as string, "rev-parse", "--verify", "-q", `refs/heads/${piece.branch}`) : null;
+		const tip = found?.ok ? found.out : null;
+		const branchKept = tip !== null;
 		const commits = branchKept ? await ahead(piece) : null;
 		let clean: boolean | null = null;
 		if (piece.worktree && existsSync(piece.worktree)) clean = !(await dirty(piece.worktree).catch(() => true));
@@ -213,7 +219,7 @@ export default function delegation(vision: VisionAPI): void {
 			conflicts: piece.conflicts,
 			test: piece.test,
 			command: piece.worktree && piece.sessionId && piece.state !== "running" ? runner.command(runOf(piece)) : null,
-			note: note(piece, repo, commits, clean, branchKept),
+			note: note(piece, repo, commits, clean, tip),
 			actions,
 		};
 	}
@@ -256,7 +262,8 @@ export default function delegation(vision: VisionAPI): void {
 		const worktree = join(real(folder), `${basename(repo.path)}-${name}`);
 		const added = await git(repo.path, "worktree", "add", "--no-track", "-b", `vision/${name}`, worktree, `refs/heads/${repo.base}`);
 		if (!added.ok) throw new Error(`git could not add the worktree: ${clip(added.err, 300)}`);
-		Object.assign(piece, { repo: repo.path, base: repo.base, branch: `vision/${name}`, worktree });
+		const cutFrom = (await git(worktree, "rev-parse", "HEAD")).out;
+		Object.assign(piece, { repo: repo.path, base: repo.base, branch: `vision/${name}`, cutFrom, worktree });
 	}
 
 	async function start(piece: Piece): Promise<void> {
@@ -512,6 +519,7 @@ export default function delegation(vision: VisionAPI): void {
 				repo: null,
 				base: null,
 				branch: null,
+				cutFrom: null,
 				worktree: null,
 				sessionId: null,
 				sessionName: null,

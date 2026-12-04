@@ -49,7 +49,8 @@ export interface GitResult {
 
 /** Runs git in one folder. Never throws for a git failure; the caller decides what it means. */
 export async function git(folder: string, ...args: string[]): Promise<GitResult> {
-	const env = { ...(await shellEnv()), GIT_TERMINAL_PROMPT: "0", GIT_EDITOR: "true", GIT_MERGE_AUTOEDIT: "no" };
+	// Looking at a worktree must not take its index lock while the session there is committing.
+	const env = { ...(await shellEnv()), GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", GIT_EDITOR: "true", GIT_MERGE_AUTOEDIT: "no" };
 	return new Promise((resolve) => {
 		execFile("git", ["-C", folder, ...args], { env, maxBuffer: 16_777_216, timeout: 120_000 }, (error, stdout, stderr) => {
 			resolve({ ok: !error, out: stdout.replace(/\n$/, ""), err: (stderr || stdout || error?.message || "").trim() });

@@ -8,6 +8,8 @@ short `- ` line per change. `scripts/bump-version.mjs` turns Unreleased into the
 
 ## Unreleased
 
+- Split a task into pieces: each runs pi in its own git worktree, and you start, merge or discard it with a button.
+
 ## 0.2.1 - 2026-12-03
 
 - Open Vision at login, from Settings. Opened that way, it stays out of your way: no window comes forward.
