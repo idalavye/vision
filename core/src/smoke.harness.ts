@@ -155,7 +155,7 @@ async function reading(smoke: Harness, model: StandInModel): Promise<void> {
 		const offered = (model.requests.at(-1)?.tools ?? []).map((tool) => tool.function.name);
 		check(
 			"each extension's read tool is offered",
-			["read_task", "set_task_state", "read_jira_issue", "read_merge_request", "read_slack_thread", "list_sessions", "read_session", "read_pi_messages"].every((name) => offered.includes(name)),
+			["read_task", "create_task", "set_task_state", "read_jira_issue", "read_merge_request", "read_slack_thread", "list_sessions", "read_session", "read_pi_messages"].every((name) => offered.includes(name)),
 			offered,
 		);
 		check("the instructions ask for a read before an answer", words(model.requests.at(-1)?.messages[0]?.content).includes("read it with a tool"));
@@ -175,6 +175,19 @@ async function reading(smoke: Harness, model: StandInModel): Promise<void> {
 
 		const gone = await ask(smoke, "What is SAS-1 about?");
 		check("an issue that cannot be read comes back as that", gone.text.includes("Jira has no issue SAS-1") && gone.tools[0]?.status === "failed" && gone.tools[0].detail?.includes("SAS-1") === true, gone);
+
+		// Asked to start a task, it creates one and binds what it was told to: no id is guessed.
+		const made = await ask(smoke, callOf("create_task", { title: "Ownership check on detail", jira: "sas-7831" }));
+		const madeId = made.text.match(/Created (T-\d+)/)?.[1] ?? "";
+		const madeTask = await call<{ title: string; state: string; bindings: { kind: string; ref: string }[] }>("tasks.get", { id: madeId }).catch(() => undefined);
+		check(
+			"it creates a task and binds its issue, without asking",
+			made.tools[0]?.status === "done" && madeTask?.title === "Ownership check on detail" && madeTask.state === "later" && madeTask.bindings.some((b) => b.kind === "jira" && b.ref === "SAS-7831"),
+			made,
+		);
+		const before = (await call<unknown[]>("tasks.list")).length;
+		const wrong = await ask(smoke, callOf("create_task", { title: "Bad key", jira: "not a key" }));
+		check("a key that is not one creates nothing", wrong.tools[0]?.status === "failed" && (await call<unknown[]>("tasks.list")).length === before, wrong.tools);
 
 		const task = (await call<{ id: string }>("tasks.create", { title: "Read me" })).id;
 		await call("tasks.bind", { id: task, kind: "slack", ref: "C0THREAD99:1700000000.000100" });

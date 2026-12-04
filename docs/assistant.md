@@ -27,7 +27,8 @@ that cannot be read, comes back as a plain sentence.
 **What a tool reads goes to the AI service you connected**, as your messages do. `read_session` leaves out what a
 session's own tools printed, which holds file contents and sometimes secrets.
 
-Besides these it has one tool that changes something, and only inside Vision: `set_task_state`.
+Besides these it has two tools that change something, and only inside Vision: `create_task` (a title, and the Jira
+issue or merge request to bind) and `set_task_state`.
 
 ## Tool calls in the chat
 
