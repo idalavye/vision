@@ -113,6 +113,8 @@ struct MRReview: Codable, Hashable, Sendable {
 struct ReviewView: View {
     @Environment(AppModel.self) private var model
     @FocusState private var keys: Bool
+    /// The window being typed in. A snapshot run, which never takes the keyboard, names its own.
+    @MainActor static var keyboard: () -> NSWindow? = { NSApp.keyWindow }
 
     var body: some View {
         if let review = model.review {
@@ -134,6 +136,13 @@ struct ReviewView: View {
             .focused($keys)
             .onAppear { keys = true }
             .onKeyPress { press in
+                // A press reaches here from the reply box too. While you are typing, J and K are letters, and Escape
+                // leaves the box so that they move again.
+                if Self.keyboard()?.firstResponder is NSText {
+                    guard press.key == .escape else { return .ignored }
+                    keys = true
+                    return .handled
+                }
                 switch press.characters {
                 case "j": model.stepThread(1)
                 case "k": model.stepThread(-1)

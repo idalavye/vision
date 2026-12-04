@@ -8,6 +8,8 @@ short `- ` line per change. `scripts/bump-version.mjs` turns Unreleased into the
 
 ## Unreleased
 
+- Fixed: typing J or K in a review reply no longer jumps to another thread. Escape leaves the reply box.
+
 ## 0.2.1 - 2026-12-03
 
 - Open Vision at login, from Settings. Opened that way, it stays out of your way: no window comes forward.
