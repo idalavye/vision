@@ -190,7 +190,8 @@ concurrently and each reply carries its request's `id`.
 | `jira.resolve` | jira | Turns an issue's link or key into `{ ref, label }`, the label being its status. |
 | `gitlab.threads` | gitlab | A merge request's discussions in order, each with its lines, its notes and its draft reply. |
 | `gitlab.saveDraft` | gitlab | Keeps a reply beside a thread without sending it; empty text discards it. |
-| `gitlab.reply`, `gitlab.setResolved`, `gitlab.approve`, `gitlab.unapprove` | gitlab | The only calls that write to GitLab. Each is one button the engineer presses. |
+| `gitlab.setAside` | gitlab | `{ ref, discussion, note }`: the thread needs no reply, as of the note with that id. It then reads `set-aside` and its ask settles, until someone else adds a newer note. `{ ref, discussion, aside: false }` takes it back. Kept in `extension-data/gitlab/state.json`; nothing is sent. Returns the threads. |
+| `gitlab.reply`, `gitlab.setResolved`, `gitlab.approve`, `gitlab.unapprove`, `gitlab.thumbsUp` | gitlab | The only calls that write to GitLab. Each is one button the engineer presses. `gitlab.thumbsUp` takes `{ ref, discussion, note }`, reacts 👍 to that note, then sets the thread aside as above. |
 
 ### Notifications to the app
 

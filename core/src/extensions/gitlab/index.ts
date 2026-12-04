@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { VisionAPI } from "../../api.js";
-import { syncAsks } from "./asks.js";
+import { stillSetAside, syncAsks } from "./asks.js";
 import { suggestMergeRequests } from "./suggest.js";
 import { clip, loadJson, message, param, saveJson, serviceAddress } from "../shared.js";
 import { instantUpdates } from "./webhook.js";
@@ -14,9 +14,10 @@ import { instantUpdates } from "./webhook.js";
  * hands it over with `gitlab.connect`.
  *
  * Reviewing: `gitlab.threads` reads a merge request's discussions in order, with the lines each one is about and a
- * draft reply kept beside it. `gitlab.reply`, `gitlab.setResolved`, `gitlab.approve` and `gitlab.unapprove` are the
- * only calls that write to GitLab. Each is one press of a button by the engineer; nothing here calls them on its own. They need a token with
- * the `api` scope.
+ * draft reply kept beside it. `gitlab.setAside` says a thread needs no reply; that is kept here and sent nowhere.
+ * `gitlab.reply`, `gitlab.setResolved`, `gitlab.approve`, `gitlab.unapprove` and `gitlab.thumbsUp` are the only calls
+ * that write to GitLab. Each is one press of a button by the engineer; nothing here calls them on its own. They need a
+ * token with the `api` scope.
  *
  * A binding's ref is `group/project!iid`. `gitlab.resolve` turns what a person pastes (a merge request's link, or
  * `group/project!7`) into that form and checks the merge request exists.
@@ -141,7 +142,8 @@ export function labelFor(mr: MergeRequest): string {
 
 export default function gitlab(vision: VisionAPI): void {
 	const stateFile = join(vision.dataDir, "state.json");
-	const state = loadJson<{ seen: Record<string, Seen>; drafts?: Record<string, Record<string, Draft>> }>(stateFile, { seen: {} });
+	// `aside`: by merge request and discussion, the newest note "No reply needed" was said about.
+	const state = loadJson<{ seen: Record<string, Seen>; drafts?: Record<string, Record<string, Draft>>; aside?: Record<string, Record<string, number>> }>(stateFile, { seen: {} });
 	state.drafts ??= {};
 	let connection: Connection | undefined;
 	let lastError = "";
@@ -150,7 +152,7 @@ export default function gitlab(vision: VisionAPI): void {
 	// What needs the engineer here is said as asks (./asks.ts), and those move the task.
 	vision.asks.replaceWake();
 
-	/** One request. `send` makes it a write: the three review actions are the only callers that pass it. */
+	/** One request. `send` makes it a write: the engineer's review actions are the only callers that pass it. */
 	async function call<T>(conn: { address: string; token: string }, path: string, send?: { method: "POST" | "PUT"; body?: unknown }): Promise<T> {
 		let response: Response;
 		try {
@@ -295,6 +297,7 @@ export default function gitlab(vision: VisionAPI): void {
 					me: conn.user.id,
 					taskIds: tasks.map((entry) => entry.task),
 					seen,
+					setAside: (discussion) => state.aside?.[key]?.[discussion],
 					read: (page) => call<Discussion[]>(conn, `${mrPath(parsed.project, parsed.iid)}/discussions?per_page=100&page=${page}`),
 				});
 				hooks.wasRead(key, true);
@@ -344,7 +347,10 @@ export default function gitlab(vision: VisionAPI): void {
 				const resolvable = notes.some((note) => note.resolvable);
 				const resolved = resolvable && notes.filter((note) => note.resolvable).every((note) => note.resolved);
 				const draft = drafts[discussion.id] ?? null;
-				const status = resolved ? "resolved" : draft ? "draft" : last.author.id === conn.user.id ? "replied" : "needs-reply";
+				const answered = last.author.id === conn.user.id;
+				const aside = !answered && stillSetAside(state.aside?.[key]?.[discussion.id], notes, conn.user.id);
+				// A draft is kept when a thread is set aside, but what you said about the thread is what shows.
+				const status = resolved ? "resolved" : aside ? "set-aside" : draft ? "draft" : answered ? "replied" : "needs-reply";
 				return {
 					id: discussion.id,
 					resolvable,
@@ -364,6 +370,54 @@ export default function gitlab(vision: VisionAPI): void {
 				};
 			});
 		return { ref, iid: mr.iid, title: mr.title, state: mr.state, label: labelFor(mr), url: mr.web_url ?? null, approved, threads: list };
+	}
+
+	/** Says one merge request's asks again, after a change made here that should not wait for the next poll. */
+	async function askAgain(ref: string): Promise<void> {
+		const { conn, project, iid, key } = target(ref);
+		// ref as each task wrote it → those tasks: asks are keyed by it.
+		const bound = new Map<string, string[]>();
+		for (const task of vision.tasks.list()) {
+			for (const binding of task.bindings) {
+				if (binding.kind !== "gitlab" || binding.ref.toLowerCase() !== key) continue;
+				bound.set(binding.ref, [...(bound.get(binding.ref) ?? []), task.id]);
+			}
+		}
+		if (bound.size === 0) return;
+		const mr = await fetchMergeRequest(conn, project, iid);
+		for (const [written, taskIds] of bound) {
+			await syncAsks(vision, {
+				ref: written,
+				mr,
+				me: conn.user.id,
+				taskIds,
+				seen: state.seen[key],
+				setAside: (discussion) => state.aside?.[key]?.[discussion],
+				read: (page) => call<Discussion[]>(conn, `${mrPath(project, iid)}/discussions?per_page=100&page=${page}`),
+			});
+		}
+	}
+
+	/** Keeps (or with `null`, takes back) "No reply needed" for a thread. Sends nothing to GitLab. */
+	async function setAside(ref: string, discussion: string, note: number | null) {
+		const { key } = target(ref);
+		const aside = (state.aside ??= {});
+		aside[key] ??= {};
+		if (note === null) delete aside[key][discussion];
+		else aside[key][discussion] = note;
+		saveJson(stateFile, state);
+		await askAgain(ref);
+		return threads(ref);
+	}
+
+	/** The thread a call is about, and with `withNote` the newest note the engineer was looking at. */
+	function threadParam(p: Record<string, unknown>, withNote: boolean): { discussion: string; note: number } {
+		const discussion = param(p, "discussion");
+		if (!discussion) throw new Error('"discussion" is missing.');
+		const note = Number.isInteger(p.note) ? (p.note as number) : 0;
+		// The app says which note it showed, so a comment that arrived since is not covered unread.
+		if (withNote && note <= 0) throw new Error('"note" is missing.');
+		return { discussion, note };
 	}
 
 	const every = Number(process.env.VISION_GITLAB_POLL_MS ?? 30_000);
@@ -442,7 +496,25 @@ export default function gitlab(vision: VisionAPI): void {
 		saveJson(stateFile, state);
 		return { saved: Boolean(text.trim()) };
 	});
-	// The three calls below are the only ones that change anything on GitLab. Each is one button the engineer presses.
+	vision.registerMethod("gitlab.setAside", (p) => {
+		const undo = p.aside === false;
+		const { discussion, note } = threadParam(p, !undo);
+		return setAside(param(p, "ref"), discussion, undo ? null : note);
+	});
+	// The calls below are the only ones that change anything on GitLab. Each is one button the engineer presses.
+	vision.registerMethod("gitlab.thumbsUp", async (p) => {
+		const ref = param(p, "ref");
+		const { conn, project, iid } = target(ref);
+		const { discussion, note } = threadParam(p, true);
+		const path = `${mrPath(project, iid)}/notes/${note}/award_emoji`;
+		await call(conn, path, { method: "POST", body: { name: "thumbsup" } }).catch(async (error) => {
+			if (message(error) !== "not found") throw error;
+			// GitLab also answers "not found" when you already gave this reaction, which is as good as sent.
+			const given = await call<{ name: string; user: { id: number } }[]>(conn, `${path}?per_page=100`).catch(() => []);
+			if (!given.some((award) => award.name === "thumbsup" && award.user.id === conn.user.id)) throw new Error("GitLab didn't find that comment.");
+		});
+		return setAside(ref, discussion, note);
+	});
 	vision.registerMethod("gitlab.reply", async (p) => {
 		const ref = param(p, "ref");
 		const { conn, project, iid, key } = target(ref);

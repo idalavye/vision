@@ -27,7 +27,7 @@ struct MRThread: Codable, Identifiable, Hashable, Sendable {
     var id: String
     var resolvable: Bool
     var resolved: Bool
-    /// "needs-reply", "draft", "replied" or "resolved".
+    /// "needs-reply", "draft", "replied", "set-aside" or "resolved".
     var status: String
     var file: String?
     var line: Int?
@@ -46,6 +46,7 @@ struct MRThread: Codable, Identifiable, Hashable, Sendable {
         case "needs-reply": "Needs your reply"
         case "draft": "Draft, not sent"
         case "resolved": "Resolved"
+        case "set-aside": "No reply needed"
         default: "You replied"
         }
     }
@@ -55,9 +56,13 @@ struct MRThread: Codable, Identifiable, Hashable, Sendable {
         case "needs-reply": P.caution
         case "draft": P.primary
         case "resolved": P.success
+        case "set-aside": P.textSecondary.opacity(0.5)
         default: P.border
         }
     }
+
+    /// Someone else spoke last and you have neither answered nor set it aside, with a draft or without.
+    var awaitsReply: Bool { status == "needs-reply" || (status == "draft" && notes.last?.mine == false) }
 }
 
 /// A merge request's review threads, in the order GitLab lists them.
@@ -102,6 +107,10 @@ struct MRReview: Codable, Hashable, Sendable {
                 id: "d4", resolvable: true, resolved: true, status: "resolved", file: "cache/keys.go", line: 31, hunk: [],
                 notes: [MRNote(id: 5, who: "Elif", mine: false, body: "Renamed the key prefix", at: "")], draft: nil
             ),
+            MRThread(
+                id: "d5", resolvable: false, resolved: false, status: "set-aside", file: nil, line: nil, hunk: [],
+                notes: [MRNote(id: 6, who: "Review bot", mine: false, body: "Reviewer guide: start with session/store.go.", at: "")], draft: nil
+            ),
         ]
     )
 }
@@ -109,7 +118,7 @@ struct MRReview: Codable, Hashable, Sendable {
 // MARK: - The screen
 
 /// A merge request's threads, one at a time and in order: what was said, the lines it is about, and the reply you are
-/// writing. Nothing reaches GitLab until you press Send.
+/// writing. Nothing reaches GitLab until you press a button for it.
 struct ReviewView: View {
     @Environment(AppModel.self) private var model
     @FocusState private var keys: Bool
@@ -146,6 +155,10 @@ struct ReviewView: View {
                 switch press.characters {
                 case "j": model.stepThread(1)
                 case "k": model.stepThread(-1)
+                case "n":
+                    // Once per press: a held key must not run through the threads.
+                    guard press.phase == .down, let thread = review.threads.first(where: { $0.id == model.reviewThread }), thread.awaitsReply else { return .ignored }
+                    Task { await model.setAside(thread: thread) }
                 default: return .ignored
                 }
                 return .handled
@@ -213,7 +226,9 @@ private struct ThreadRow: View {
                 HStack(spacing: 6) {
                     IDChip(text: "\(number)")
                     Circle().fill(thread.statusTint).frame(width: 6, height: 6)
-                    Text(thread.statusLabel).font(.system(size: 12, weight: thread.status == "needs-reply" ? .semibold : .regular))
+                    Text(thread.statusLabel)
+                        .font(.system(size: 12, weight: thread.status == "needs-reply" ? .semibold : .regular))
+                        .foregroundStyle(thread.status == "set-aside" ? P.textSecondary : P.text)
                     Spacer()
                     if let at = thread.notes.last?.at, !at.isEmpty { Text(Rel.ago(at)).font(.vMeta).foregroundStyle(P.textSecondary) }
                 }
@@ -269,6 +284,7 @@ private struct ThreadDetail: View {
                     if !thread.hunk.isEmpty { Hunk(lines: thread.hunk) }
                     ForEach(thread.notes) { note in NoteView(note: note) }
                     reply
+                    noReply
                     if let problem = model.reviewProblem {
                         Text(problem).font(.vMeta).foregroundStyle(P.caution).textSelection(.enabled)
                     }
@@ -281,7 +297,7 @@ private struct ThreadDetail: View {
 
             Rectangle().fill(P.border).frame(height: 1)
             HStack(spacing: 10) {
-                Text("Nothing goes to GitLab until you press Send.").font(.vMeta).foregroundStyle(P.textSecondary)
+                Text("Nothing goes to GitLab until you press a button for it.").font(.vMeta).foregroundStyle(P.textSecondary)
                 Spacer()
                 if let url = review.url.flatMap(URL.init(string:)) {
                     Link("Open in GitLab", destination: url).font(.system(size: 12, weight: .semibold)).foregroundStyle(P.primary)
@@ -367,6 +383,25 @@ private struct ThreadDetail: View {
         .padding(14)
         .background(P.bgSecondary, in: RoundedRectangle(cornerRadius: P.Radius.base))
         .overlay(RoundedRectangle(cornerRadius: P.Radius.base).strokeBorder(P.border))
+    }
+
+    /// For a thread that asks nothing of you: set it aside, here only or with a reaction on GitLab.
+    @ViewBuilder private var noReply: some View {
+        if thread.awaitsReply {
+            HStack(spacing: 8) {
+                Button("No reply needed") { Task { await model.setAside(thread: thread) } }
+                    .buttonStyle(ActionButtonStyle()).disabled(busy)
+                Button("Send 👍 to GitLab") { Task { await model.thumbsUp(thread: thread) } }
+                    .buttonStyle(ActionButtonStyle()).disabled(busy)
+                Text("N for no reply needed. 👍 also sets it aside.").font(.vMeta).foregroundStyle(P.textSecondary)
+            }
+        } else if thread.status == "set-aside" {
+            HStack(spacing: 8) {
+                Text("You said this needs no reply.").font(.vMeta).foregroundStyle(P.textSecondary)
+                Button("Needs a reply after all") { Task { await model.setAside(thread: thread, aside: false) } }
+                    .buttonStyle(ActionButtonStyle()).disabled(busy)
+            }
+        }
     }
 
     private func revise() {

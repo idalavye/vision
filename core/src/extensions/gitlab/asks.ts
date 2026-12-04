@@ -1,6 +1,6 @@
 /**
- * What a merge request needs from the engineer: a reply to each unresolved discussion someone else spoke in last, and a
- * look at a failed pipeline. Worked out from where things stand now, so a missed round corrects itself.
+ * What a merge request needs from the engineer: a reply to each unresolved discussion someone else spoke in last (unless
+ * the engineer said it needs none), and a look at a failed pipeline. Worked out from where things stand now, so a missed round corrects itself.
  */
 import type { VisionAPI } from "../../api.js";
 import { clip } from "../shared.js";
@@ -17,8 +17,15 @@ export interface AskRound {
 	taskIds: string[];
 	/** What the last look saw; undefined on the first. */
 	seen: { note: number; pipeline: string } | undefined;
+	/** The newest note "No reply needed" was said about in a discussion, if it was. */
+	setAside(discussion: string): number | undefined;
 	/** One page of the merge request's discussions. */
 	read(page: number): Promise<Discussion[]>;
+}
+
+/** Whether "No reply needed" still holds: nobody else has spoken since the note it was said about. */
+export function stillSetAside(mark: number | undefined, notes: Discussion["notes"], me: number): boolean {
+	return mark !== undefined && !notes.some((note) => !note.system && note.author.id !== me && note.id > mark);
 }
 
 export async function syncAsks(vision: VisionAPI, round: AskRound): Promise<void> {
@@ -38,6 +45,7 @@ export async function syncAsks(vision: VisionAPI, round: AskRound): Promise<void
 		if (!first || !last || last.author.id === me) return [];
 		const resolvable = notes.filter((note) => note.resolvable);
 		if (resolvable.length > 0 && resolvable.every((note) => note.resolved)) return [];
+		if (stillSetAside(round.setAside(discussion.id), notes, me)) return [];
 		const file = first.position?.new_path ?? first.position?.old_path;
 		const line = first.position?.new_line ?? first.position?.old_line;
 		const place = file ? `\`${line != null ? `${file}:${line}` : file}\`` : `!${mr.iid}`;
