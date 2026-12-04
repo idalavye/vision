@@ -2,6 +2,7 @@ import { join } from "node:path";
 import type { VisionAPI } from "../../api.js";
 import { clip, loadJson, message, param, saveJson, serviceAddress } from "../shared.js";
 import { type Reopened, syncAsks, type Waiting } from "./asks.js";
+import { issueTools } from "./read.js";
 import { type AdfNode, adfMentions, fromAdf, fromWiki, wikiMentions } from "./text.js";
 
 /**
@@ -386,6 +387,9 @@ export default function jira(vision: VisionAPI): void {
 			busy = false;
 		}
 	}
+
+	// What the chat assistant can read (./read.ts).
+	issueTools<Connection>(vision, { connection: () => connection, parse: parseIssue, call, comments: commentsOf });
 
 	const every = Number(process.env.VISION_JIRA_POLL_MS ?? 60_000);
 	const timer = setInterval(() => void poll().catch(() => undefined), every);

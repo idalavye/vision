@@ -233,6 +233,32 @@ computer only; exposing it further is a tunnel or relay you set up and are respo
 Pushes a JSON-RPC notification to the app. The app ignores methods it does not know, so this is for app code you add
 alongside the extension.
 
+### `vision.registerTools(provide)`
+
+Gives the chat assistant tools. `provide` returns the list and is asked before each message, so it may change.
+
+```ts
+vision.registerTools(() => [
+	{
+		name: "read_build",
+		description: "Read one build: its result and the last lines of its log.",
+		parameters: { type: "object", properties: { id: { type: "string" } }, required: ["id"], additionalProperties: false },
+		readOnly: true,
+		title: (args) => `Read build ${args.id}`,
+		run: async (args) => await readBuild(String(args.id)),
+	},
+]);
+```
+
+`run` returns the answer for the model, or `{ text, isError }`. Throw an `Error` with a plain sentence when the thing
+cannot be read. `title` is the line the chat shows. A tool without `readOnly: true` waits for the engineer to allow each
+call in the chat; give it `always: { allowed, remember }` to offer **Always allow this tool**. Mark a tool `readOnly`
+only if it changes nothing anywhere. What the arguments carry still leaves this Mac when the tool asks a service for
+something.
+
+`vision.assistantTools()` returns every registered tool and `vision.sessions()` every coding session with its task.
+How the assistant runs them: [assistant.md](assistant.md).
+
 ## Rules for every extension
 
 1. **Nothing is sent without the engineer.** An extension reads and drafts. Posting a comment, sending a message,
@@ -369,7 +395,6 @@ Then type a request, one JSON object per line:
 
 ## What an extension cannot do yet
 
-- Give the assistant a tool. It has its own `set_task_state`; `vision.registerTool` for yours is planned.
 - Add a screen or a control to the app. The app draws what the kernel reports: tasks, events, sessions and sources.
 - Reload without restarting the core.
 - Define its own binding picker. The app offers Jira, GitLab, Slack and sessions; other kinds are bound through

@@ -79,6 +79,32 @@ export interface SessionProvider {
 	list(): AgentSession[];
 }
 
+/** What a tool gives the assistant. `isError` marks it as one that did not work. */
+export type ToolOutput = string | { text: string; isError?: boolean };
+
+/**
+ * Something the chat assistant can call. The engineer sees a line in the chat for every call.
+ *
+ * A tool marked `readOnly` runs without asking. Any other waits until the engineer allows that one call in the chat:
+ * nothing an extension brings may change anything, anywhere, without that press.
+ */
+export interface AssistantTool {
+	/** Letters, digits, underscores and dashes, at most 64. The first extension to use a name keeps it. */
+	name: string;
+	/** For the model. Say what it reads and what the arguments look like, briefly. */
+	description: string;
+	/** JSON Schema of the arguments, an object. */
+	parameters: Record<string, unknown>;
+	/** It only reads. It may run again after a restart. */
+	readOnly?: boolean;
+	/** The line shown in the chat: "Read Jira issue PAY-12". */
+	title(args: Record<string, unknown>): string;
+	/** Throw an `Error` with a plain sentence when the thing cannot be read; the model is given that sentence. */
+	run(args: Record<string, unknown>, signal?: AbortSignal): ToolOutput | Promise<ToolOutput>;
+	/** Lets the engineer say "always allow" for a tool that is not `readOnly`. Without it, every call asks. */
+	always?: { allowed(): boolean; remember(): void };
+}
+
 export interface WebhookRequest {
 	/** Header names are lower-case. */
 	headers: Record<string, string>;
@@ -152,6 +178,16 @@ export interface VisionAPI {
 	deliver(target: { kind: string; ref: string }, event: NewEvent, options?: EventOptions): string[];
 
 	on<K extends keyof VisionEvents>(event: K, handler: (payload: VisionEvents[K]) => void | Promise<void>): void;
+
+	/**
+	 * Adds tools to the chat assistant. `provide` is asked before each message, so a list that changes (a service that
+	 * appeared, a file that was added) needs nothing more.
+	 */
+	registerTools(provide: () => AssistantTool[]): void;
+	/** Every registered tool, for whoever runs the assistant. */
+	assistantTools(): AssistantTool[];
+	/** The coding-agent sessions every provider lists, each with the task it belongs to. */
+	sessions(): (AgentSession & { taskId: string | null })[];
 
 	/** Adds a line to the Watching screen. */
 	registerSource(source: Source): void;

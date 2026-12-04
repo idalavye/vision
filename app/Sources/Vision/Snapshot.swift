@@ -216,6 +216,7 @@ enum Snapshotter {
         await delete(to: folder, model: model)
         await newTask(to: folder, model: model)
         await images(to: folder, model: model)
+        await harness(to: folder, model: model)
         try? FileManager.default.removeItem(at: scratch)
         NSApp.terminate(nil)
     }

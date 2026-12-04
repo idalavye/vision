@@ -8,6 +8,9 @@ short `- ` line per change. `scripts/bump-version.mjs` turns Unreleased into the
 
 ## Unreleased
 
+- The assistant reads Jira issues, merge requests, followed Slack threads, tasks and coding sessions before it answers about them, and says so when it cannot.
+- The chat shows each thing the assistant read or ran, and whether it failed.
+
 ## 0.2.1 - 2026-12-03
 
 - Open Vision at login, from Settings. Opened that way, it stays out of your way: no window comes forward.

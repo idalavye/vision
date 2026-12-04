@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { VisionAPI } from "../../api.js";
-import { Assistant, type Hands, type Input } from "./assistant.js";
+import { Assistant, type Input } from "./assistant.js";
 import { type ActiveConnection, checkAddress, listModels, PROVIDERS, type ProviderId, testConnection } from "./connection.js";
 import { readImages } from "./images.js";
+import { IN_VISION, taskTools } from "./tasks.js";
 
 /**
  * The chat assistant, on Pi Durable, talking to an OpenAI-compatible service. The app owns the saved settings and the
@@ -19,11 +20,14 @@ export default function assistant(vision: VisionAPI): void {
 
 	let connection: ActiveConnection | undefined;
 	let open: Promise<Assistant> | undefined;
+	/** The assistant that is answering, once it is open. */
+	let current: Assistant | undefined;
 
 	async function use(next: ActiveConnection | undefined): Promise<void> {
 		lastBoard = "";
 		const previous = open;
 		open = undefined;
+		current = undefined;
 		connection = next;
 		if (previous) await (await previous).close().catch((error) => vision.log("closing the assistant failed:", error));
 	}
@@ -42,14 +46,10 @@ export default function assistant(vision: VisionAPI): void {
 		return `[Vision: the engineer's open tasks right now, for your reference. Do not repeat this list unless asked.]\n${lines.join("\n")}`;
 	}
 
-	const hands: Hands = {
-		setState(id, state) {
-			const task = vision.tasks.setState(id.trim().toUpperCase(), state);
-			if (!task) throw new Error(`No task ${id}.`);
-			const now = state === "done" ? "done" : state === "later" ? "one that can wait" : "waiting on the engineer";
-			return `${task.id} “${task.title}” is now ${now}.`;
-		},
-	};
+	vision.registerTools(() => taskTools(vision));
+
+	/** One message at a time, so every tool call belongs to the message that caused it. */
+	let queue: Promise<unknown> = Promise.resolve();
 
 	vision.registerMethod("connection.providers", () => Object.values(PROVIDERS));
 	vision.registerMethod("connection.current", () => ({ model: label() }));
@@ -76,21 +76,39 @@ export default function assistant(vision: VisionAPI): void {
 		const message = text(p, "text");
 		const images = readImages(p.images);
 		if (!message && images.length === 0) throw new Error('"text" must be a non-empty string');
-		const { model } = connection;
-		open ??= Assistant.open(join(vision.dataDir, "durable.sqlite"), connection, hands);
-		const assistant = await open;
-		if (images.length > 0 && !(await assistant.takesImages())) {
-			throw new Error(`${model} can't read images. Send the message without them, or pick another model in Settings.`);
-		}
-		// The assistant has no tool that reads, so what it knows about your tasks travels with the message: the list,
-		// whenever it differs from the one it was last given.
-		const board = taskBoard();
-		const said = message ? `The engineer says: ${message}` : "The engineer sent this without any words.";
-		const words = board === lastBoard ? message : `${board}\n\n${said}`;
-		const content: Input = images.length === 0 ? words : [...(words ? [{ type: "text" as const, text: words }] : []), ...images];
-		const answer = await assistant.ask(content, text(p, "requestId") || randomUUID());
-		lastBoard = board;
-		return answer;
+		const requestId = text(p, "requestId") || randomUUID();
+		const turn = queue.then(async () => {
+			if (!connection) throw new Error("No AI connection yet. Add one in Settings.");
+			const { model } = connection;
+			open ??= Assistant.open(join(vision.dataDir, "durable.sqlite"), connection, vision.assistantTools(), IN_VISION);
+			const assistant = (current = await open);
+			if (images.length > 0 && !(await assistant.takesImages())) {
+				throw new Error(`${model} can't read images. Send the message without them, or pick another model in Settings.`);
+			}
+			// What the assistant knows without reading: the list of tasks, whenever it differs from the one it was last given.
+			const board = taskBoard();
+			const said = message ? `The engineer says: ${message}` : "The engineer sent this without any words.";
+			const words = board === lastBoard ? message : `${board}\n\n${said}`;
+			const content: Input = images.length === 0 ? words : [...(words ? [{ type: "text" as const, text: words }] : []), ...images];
+			const answer = await assistant.answer(content, vision.assistantTools(), {
+				requestId,
+				// Only the chat shows a call and its buttons. Drafts and a task's question cannot ask.
+				canAsk: p.interactive === true,
+				changed: (call) => vision.notify("chat.tool", { requestId, call }),
+			});
+			lastBoard = board;
+			return answer;
+		});
+		queue = turn.catch(() => undefined);
+		return turn;
+	});
+	// One press on one waiting call. Only the app can say this: no extension and no tool reaches the app's channel.
+	vision.registerMethod("chat.allow", async (p) => {
+		const decision = text(p, "decision");
+		if (decision !== "once" && decision !== "always" && decision !== "deny") throw new Error('"decision" must be once, always or deny');
+		if (!current) throw new Error("That call is no longer waiting.");
+		await current.allow(text(p, "callId"), decision);
+		return { ok: true };
 	});
 	vision.on("shutdown", () => use(undefined));
 }

@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { VisionAPI } from "../../api.js";
 import { syncAsks } from "./asks.js";
+import { mergeRequestTools } from "./read.js";
 import { suggestMergeRequests } from "./suggest.js";
 import { clip, loadJson, message, param, saveJson, serviceAddress } from "../shared.js";
 import { instantUpdates } from "./webhook.js";
@@ -365,6 +366,16 @@ export default function gitlab(vision: VisionAPI): void {
 			});
 		return { ref, iid: mr.iid, title: mr.title, state: mr.state, label: labelFor(mr), url: mr.web_url ?? null, approved, threads: list };
 	}
+
+	// What the chat assistant can read (./read.ts).
+	mergeRequestTools(vision, {
+		parse: parseMergeRequest,
+		threads,
+		description: async (ref) => {
+			const { conn, project, iid } = target(ref);
+			return (await fetchMergeRequest(conn, project, iid)).description ?? "";
+		},
+	});
 
 	const every = Number(process.env.VISION_GITLAB_POLL_MS ?? 30_000);
 	const hooks = instantUpdates(vision, { every, connected: () => connection !== undefined, busy: () => busy, read: (wanted) => poll(wanted) });

@@ -1083,17 +1083,25 @@ private struct ChatBubble: View {
                 // Up out of the message box it was typed in.
                 .transition(.asymmetric(insertion: .offset(y: 28).combined(with: .opacity), removal: .opacity))
         case .assistant:
-            if message.pending {
-                // Gone quickly, so the answer does not rise through it.
-                ThinkingPlaceholder().transition(.asymmetric(insertion: .blurRise, removal: .opacity.animation(.easeOut(duration: 0.12))))
-            } else {
-                Text(Rich.text(message.text, size: 15)).font(.system(size: 15)).lineSpacing(5).textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .transition(.blurRise.animation(.easeOut(duration: 0.45).delay(0.12)))
+            VStack(alignment: .leading, spacing: 10) {
+                if !message.tools.isEmpty { ToolCallList(calls: message.tools) }
+                if message.pending {
+                    // Gone quickly, so the answer does not rise through it. A call that waits for you is not thinking.
+                    if !message.tools.contains(where: { $0.status == "waiting" }) {
+                        ThinkingPlaceholder().transition(.asymmetric(insertion: .blurRise, removal: .opacity.animation(.easeOut(duration: 0.12))))
+                    }
+                } else {
+                    Text(Rich.text(message.text, size: 15)).font(.system(size: 15)).lineSpacing(5).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .transition(.blurRise.animation(.easeOut(duration: 0.45).delay(0.12)))
+                }
             }
         case .problem:
-            Text(message.text).font(.vBody).foregroundStyle(P.caution).textSelection(.enabled)
-                .transition(.blurRise.animation(.easeOut(duration: 0.45).delay(0.12)))
+            VStack(alignment: .leading, spacing: 10) {
+                if !message.tools.isEmpty { ToolCallList(calls: message.tools) }
+                Text(message.text).font(.vBody).foregroundStyle(P.caution).textSelection(.enabled)
+            }
+            .transition(.blurRise.animation(.easeOut(duration: 0.45).delay(0.12)))
         }
     }
 }

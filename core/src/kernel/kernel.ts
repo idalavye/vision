@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { AgentSession, EventOptions, Extension, NewEvent, SessionProvider, Source, VisionAPI, VisionEvents } from "../api.js";
+import type { AgentSession, AssistantTool, EventOptions, Extension, NewEvent, SessionProvider, Source, VisionAPI, VisionEvents } from "../api.js";
 import { HookServer } from "./hooks.js";
 import { RpcError, RpcServer, str } from "./rpc.js";
 import { type FlowEvent, Store, type Task, type TaskState } from "./store.js";
@@ -33,6 +33,7 @@ export class Kernel {
 	private readonly methods = new Map<string, string>();
 	private readonly sources: Source[] = [];
 	private readonly providers: SessionProvider[] = [];
+	private readonly toolProviders: { owner: string; provide: () => AssistantTool[] }[] = [];
 	private readonly listeners = new Map<string, Listener[]>();
 	private readonly extensions: ExtensionInfo[] = [];
 	/** Extensions that open their own asks, so their `wake` is not turned into one. */
@@ -119,6 +120,22 @@ export class Kernel {
 			const byIssue = session.issue ? this.store.tasksBoundTo("jira", session.issue) : [];
 			return { ...session, taskId: byName[0] ?? byIssue[0] ?? null };
 		});
+	}
+
+	/** Every extension's assistant tools. One that cannot list its own does not take the others with it. */
+	private tools(): AssistantTool[] {
+		const found = new Map<string, AssistantTool>();
+		for (const { owner, provide } of this.toolProviders) {
+			try {
+				for (const tool of provide()) {
+					if (!/^[A-Za-z0-9_-]{1,64}$/.test(tool.name)) this.log(`[${owner}] a tool needs a name of letters, digits, _ and -`);
+					else if (!found.has(tool.name)) found.set(tool.name, tool);
+				}
+			} catch (error) {
+				this.log(`listing ${owner}'s tools failed:`, error);
+			}
+		}
+		return [...found.values()];
 	}
 
 	private wakes(extension: string, options: EventOptions | undefined): EventOptions & { needsYou?: boolean } {
@@ -317,6 +334,11 @@ export class Kernel {
 			on: (event, handler) => {
 				this.listeners.set(event, [...(this.listeners.get(event) ?? []), handler as Listener]);
 			},
+			registerTools: (provide) => {
+				this.toolProviders.push({ owner: info.id, provide });
+			},
+			assistantTools: () => kernel.tools(),
+			sessions: () => kernel.sessions(),
 			registerSource: (source) => {
 				this.sources.push(source);
 				info.sources.push(source.id);

@@ -155,8 +155,11 @@ final class AppModel {
             return
         }
         do {
-            core = try CoreClient(node: node, script: script) { [weak self] _ in
-                Task { @MainActor in await self?.refresh() }
+            core = try CoreClient(node: node, script: script) { [weak self] method, line in
+                Task { @MainActor in
+                    // A tool call is news for the chat only; everything else means something to read again.
+                    if method == "chat.tool" { self?.noteToolCall(line) } else { await self?.refresh() }
+                }
             }
             await startNotifications()
             // Show the tasks first: reading a key can wait on a Keychain prompt, and the window must not look empty meanwhile.
@@ -528,7 +531,10 @@ final class AppModel {
     /// Writes your message into the task's flow, asks the assistant about the task, and writes its answer after it.
     func ask(about task: VTask, _ text: String, images: [Attachment] = []) async {
         guard let core else { return }
-        struct Answer: Decodable, Sendable { let text: String }
+        struct Answer: Decodable, Sendable {
+            let text: String
+            var tools: [ToolCall]?
+        }
         taskProblem = nil
         do {
             let count = "\(images.count) image\(images.count == 1 ? "" : "s")"
@@ -542,7 +548,11 @@ final class AppModel {
             let said = text.isEmpty ? "The engineer sent \(count) without any words." : "The engineer says: \(text)"
             let prompt = "About task \(task.id) “\(task.title)”. Bound: \(bound). Recent events:\n\(recent)\n\n\(said)"
             let answer: Answer = try await core.call("chat.send", chatParams(prompt, images))
-            let _: VTask = try await core.call("tasks.addEvent", ["id": .string(task.id), "kind": "Answer", "source": "vision", "who": "Vision", "text": .string(answer.text)])
+            var answered: [String: JSON] = ["id": .string(task.id), "kind": "Answer", "source": "vision", "who": "Vision", "text": .string(answer.text)]
+            // So you can see whether it looked before it answered.
+            let looked = (answer.tools ?? []).map { $0.status == "done" ? $0.title : "\($0.title) (not done)" }
+            if !looked.isEmpty { answered["note"] = .string(looked.joined(separator: " · ")) }
+            let _: VTask = try await core.call("tasks.addEvent", answered)
             await refresh()
         } catch {
             // Deleted while the answer was on its way: there is nowhere to say it.
@@ -663,7 +673,10 @@ final class AppModel {
     /// Free chat: one message to the assistant, one answer back. From Home the page first gives way to the chat: the
     /// message box glides to the bottom, then your message lands, then a placeholder holds the answer's place.
     func send(_ text: String, images: [Attachment] = []) async {
-        struct Answer: Decodable, Sendable { let text: String }
+        struct Answer: Decodable, Sendable {
+            let text: String
+            var tools: [ToolCall]?
+        }
         let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         func pause(_ milliseconds: Int) async {
             if !still { try? await Task.sleep(for: .milliseconds(milliseconds)) }
@@ -674,13 +687,20 @@ final class AppModel {
         }
         withAnimation(still ? nil : .spring(duration: 0.4, bounce: 0.15)) { chat.append(ChatMessage(role: .user, text: text, images: images)) }
         await pause(260)
-        let placeholder = ChatMessage(role: .assistant, text: "Thinking", pending: true)
+        let request = UUID().uuidString
+        let placeholder = ChatMessage(role: .assistant, text: "Thinking", pending: true, request: request)
         withAnimation(still ? nil : .easeOut(duration: 0.3)) { chat.append(placeholder) }
 
-        let reply: ChatMessage
+        var reply: ChatMessage
+        var made: [ToolCall]?
         if let core {
             do {
-                let answer: Answer = try await core.call("chat.send", chatParams(text, images))
+                // `interactive`: this is the one place that can show a call and take a press on it.
+                var params = chatParams(text, images)
+                params["requestId"] = .string(request)
+                params["interactive"] = true
+                let answer: Answer = try await core.call("chat.send", params)
+                made = answer.tools
                 reply = ChatMessage(role: .assistant, text: answer.text)
             } catch {
                 reply = ChatMessage(role: .problem, text: error.localizedDescription)
@@ -691,7 +711,11 @@ final class AppModel {
         // Long enough to read as a state rather than a flicker when the answer is instant.
         await pause(240)
         withAnimation(still ? nil : .easeOut(duration: 0.45)) {
-            if let index = chat.firstIndex(where: { $0.id == placeholder.id }) { chat[index] = reply }
+            if let index = chat.firstIndex(where: { $0.id == placeholder.id }) {
+                // The answer's own list is whole; without one (it failed), what was already heard stays.
+                reply.tools = made ?? chat[index].tools
+                chat[index] = reply
+            }
         }
     }
 }

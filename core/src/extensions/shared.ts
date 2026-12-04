@@ -39,4 +39,21 @@ export function clip(text: string, max = 320): string {
 	return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
 }
 
+/** A string argument a model gave a tool, trimmed; empty when it gave none. */
+export const arg = (args: Record<string, unknown>, key: string): string => (typeof args[key] === "string" ? (args[key] as string).trim() : "");
+
+/** The schema of a tool that takes these strings, all required. */
+export const takes = (properties: Record<string, string>): Record<string, unknown> => ({
+	type: "object",
+	properties: Object.fromEntries(Object.entries(properties).map(([name, description]) => [name, { type: "string", description }])),
+	required: Object.keys(properties),
+	additionalProperties: false,
+});
+
+/** Longer text for a tool's answer: lines kept, cut to length. */
+export function excerpt(text: string, max: number): string {
+	const kept = text.trim().replace(/\n{3,}/g, "\n\n");
+	return kept.length > max ? `${kept.slice(0, max - 1).trimEnd()}…` : kept;
+}
+
 export const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));

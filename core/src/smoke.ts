@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { Store } from "./kernel/store.js";
+import { smokeHarness } from "./smoke.harness.js";
 import { smokeImages } from "./smoke.images.js";
 import { smokeJira } from "./smoke.jira.js";
 import { smokePi } from "./smoke.pi.js";
@@ -305,15 +306,17 @@ const child = spawn(process.execPath, [join(here, "main.js")], {
 });
 
 const pending = new Map<number, (message: { result?: unknown; error?: { message: string } }) => void>();
+const notifications: { method: string; params: unknown }[] = [];
 let buffer = "";
 child.stdout.setEncoding("utf8");
 child.stdout.on("data", (chunk: string) => {
 	buffer += chunk;
 	let newline = buffer.indexOf("\n");
 	while (newline !== -1) {
-		const message = JSON.parse(buffer.slice(0, newline)) as { id?: number; result?: unknown; error?: { message: string } };
+		const message = JSON.parse(buffer.slice(0, newline)) as { id?: number; method?: string; params?: unknown; result?: unknown; error?: { message: string } };
 		buffer = buffer.slice(newline + 1);
 		if (typeof message.id === "number") pending.get(message.id)?.(message);
+		else if (message.method) notifications.push({ method: message.method, params: message.params });
 		newline = buffer.indexOf("\n");
 	}
 });
@@ -1171,6 +1174,7 @@ try {
 		const afterReopen = await call<{ state: string }>("tasks.get", { id: closing.id });
 		check("through Anthropic the same tool puts it back", sawTools.includes("set_task_state") && afterReopen.state === "waiting" && reopened.text.includes("is now waiting on the engineer."), `${afterReopen.state}: ${reopened.text}`);
 		await smokeImages({ call, check, anthropicBody: () => sawAnthropicBody });
+		await smokeHarness({ call, check, dataDir, piSessionsDir, origin, notifications });
 	} finally {
 		fake.close();
 	}
