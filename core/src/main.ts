@@ -8,6 +8,7 @@ import jira from "./extensions/jira/index.js";
 import mcp from "./extensions/mcp/index.js";
 import pi from "./extensions/pi/index.js";
 import sessions from "./extensions/sessions/index.js";
+import skills from "./extensions/skills/index.js";
 import slack from "./extensions/slack/index.js";
 import webhooks from "./extensions/webhooks.js";
 import { Kernel } from "./kernel/kernel.js";
@@ -25,6 +26,7 @@ const BUILT_IN: [string, Extension][] = [
 	["slack", slack],
 	["jira", jira],
 	["mcp", mcp],
+	["skills", skills],
 ];
 
 // Everything Vision keeps lives in one folder in your home directory: ~/.vision.

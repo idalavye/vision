@@ -68,6 +68,8 @@ final class AppModel {
     var reviewBusy: String?
     /// The MCP servers in `mcp.json`. Nil until the core has said.
     var mcp: McpStatus?
+    /// The skills in the data folder.
+    var skills: SkillList?
     /// The tools (GitLab, Slack, Jira) whose extension is connected right now.
     var toolsConnected: Set<String> = []
     /// GitLab's webhook, once GitLab is connected.
@@ -190,6 +192,7 @@ final class AppModel {
             modelName = try await current.model.flatMap { $0.isEmpty ? nil : $0 }
             piLink = try? await core.call("pi.status")
             mcp = try? await core.call("mcp.status")
+            await loadSkills()
             if toolsConnected.contains("gitlab") { gitlabWebhook = try await core.call("gitlab.webhook") }
             if case .task(let id) = route, !deletedTasks.contains(id) {
                 do {

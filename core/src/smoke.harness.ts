@@ -2,7 +2,7 @@
  * The chat assistant as a harness, against a stand-in model and a stand-in Jira on this computer: it reads before it
  * answers, and the chat is told about every call.
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -114,6 +114,7 @@ export async function smokeHarness(smoke: Harness): Promise<void> {
 		await smoke.call("connection.use", { providerId: "custom", address: model.address, model: "stand-in", apiKey: "test-key" });
 		await reading(smoke, model);
 		await servers(smoke, model);
+		await skills(smoke, model);
 	} finally {
 		model.close();
 	}
@@ -397,4 +398,43 @@ async function servers(smoke: Harness, model: StandInModel): Promise<void> {
 		remote.close();
 		remote.closeAllConnections();
 	}
+}
+
+/** Stage 3: skills, read only when asked for. */
+async function skills(smoke: Harness, model: StandInModel): Promise<void> {
+	const { call, check, dataDir } = smoke;
+	const home = join(dataDir, "skills");
+	const offered = () => model.requests.at(-1)?.tools ?? [];
+	const read = (args: Record<string, unknown>) => ask(smoke, callOf("read_skill", args));
+	await ask(smoke, "Hello.");
+	check("with no skills there is no tool for them", !offered().some((tool) => tool.function.name === "read_skill"));
+
+	const notes = join(home, "release-notes");
+	mkdirSync(join(notes, "examples"), { recursive: true });
+	writeFileSync(join(notes, "SKILL.md"), "---\nname: release-notes\ndescription: >\n  How to write release notes\n  for this team.\n---\nStart each line with a verb. BODY_OF_SKILL\n");
+	writeFileSync(join(notes, "examples", "good.md"), "Add a retry. EXAMPLE_FILE\n");
+	writeFileSync(join(notes, ".hidden"), "HIDDEN_FILE\n");
+	writeFileSync(join(dataDir, "outside.txt"), "OUTSIDE_FILE\n");
+	symlinkSync(join(dataDir, "outside.txt"), join(notes, "link.txt"));
+	mkdirSync(join(home, "unfinished"), { recursive: true });
+	writeFileSync(join(home, "unfinished", "SKILL.md"), "No front matter.\n");
+
+	const listed = await call<{ skills: { name: string; description: string; error: string | null }[] }>("skills.list");
+	check(
+		"skills are listed, and one without a description says why it is not offered",
+		listed.skills.map((skill) => `${skill.name}:${skill.error === null}`).join() === "release-notes:true,unfinished:false" && listed.skills[0]?.description === "How to write release notes for this team.",
+		listed,
+	);
+	await ask(smoke, "Hello.");
+	const tool = offered().find((candidate) => candidate.function.name === "read_skill")?.function.description ?? "";
+	check("only a skill's name and description travel with a message", tool.includes("- release-notes: How to write release notes for this team.") && !tool.includes("unfinished") && !JSON.stringify(model.requests.at(-1)).includes("BODY_OF_SKILL"), tool);
+
+	const body = await read({ name: "release-notes" });
+	check("asked for, it is read, with its other files named", body.text.includes("BODY_OF_SKILL") && body.text.includes("examples/good.md") && !body.text.includes(".hidden") && body.tools[0]?.title === "Read skill release-notes", body);
+	const example = await read({ name: "release-notes", file: "examples/good.md" });
+	check("and one of its files", example.text.includes("EXAMPLE_FILE"), example.text);
+	const refused = [];
+	for (const file of ["../../outside.txt", "link.txt", ".hidden", join(dataDir, "outside.txt")]) refused.push(await read({ name: "release-notes", file }));
+	check("nothing outside the skill, and no hidden file, can be read through it", refused.every((answer) => answer.tools[0]?.status === "failed" && !/(OUTSIDE|HIDDEN)_FILE/.test(answer.text)), refused.map((a) => a.text));
+	rmSync(home, { recursive: true, force: true });
 }

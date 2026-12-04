@@ -19,6 +19,7 @@ see whether it looked.
 | `read_slack_thread` | slack | A thread a task follows, and no other |
 | `list_sessions`, `read_session` | sessions | Coding-agent sessions, and the latest messages in one |
 | `read_pi_messages` | pi | What pi sessions sent to Vision |
+| `read_skill` | skills | One of [your skills](#skills) |
 
 All of them only read, through the connection the extension already has. A service that is not connected, or a thing
 that cannot be read, comes back as a plain sentence.
@@ -87,4 +88,29 @@ sampling or OAuth sign-in.
 
 The app calls `mcp.status`, `mcp.reload`, `mcp.setToken { name, target, token }` and `mcp.askAgain { name, tool }`; the
 core sends `mcp.changed` when a server's state or tools change.
+
+## Skills
+
+A skill is your own instructions for one kind of request: a folder in `<data folder>/skills` with a `SKILL.md`.
+
+```markdown
+---
+name: release-notes
+description: How to write release notes for this team.
+---
+Start each line with a verb. See examples/good.md.
+```
+
+The folder's name is the skill's name (letters, digits, dashes, underscores). A `description` is required. Only names
+and descriptions travel with a message, in the description of one read-only tool, `read_skill { name, file? }`. The
+model reads a skill when a request calls for it, and the chat shows that it did. Whether it picks the right one is up to
+the model.
+
+`file` reads another file inside the same folder, never outside it and never a hidden one. Files are read, not run. A
+long answer is cut at 16,000 characters, and at most 40 skills are offered. An edit counts from the next message.
+
+A skill is the one thing a tool returns that the assistant treats as instructions, so **read a skill before you add
+it**. It gives no new powers: a tool that asks still asks.
+
+Pi Durable 1.7.0 has no skills of its own; this is the `skills` extension. The app calls `skills.list`.
 

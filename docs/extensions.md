@@ -340,6 +340,7 @@ Each is an ordinary extension and a reference for writing your own.
 | `sessions` | `core/src/extensions/sessions/` | pi's sessions, read from `~/.pi/agent/sessions` |
 | `assistant` | `core/src/extensions/assistant/` | The chat assistant on Pi Durable (text and images), and the AI connection methods |
 | `mcp` | `core/src/extensions/mcp/` | Tools from the MCP servers in `mcp.json`, for the assistant |
+| `skills` | `core/src/extensions/skills/` | `read_skill`, over the folders in `skills` |
 | `webhooks` | `core/src/extensions/webhooks.ts` | A token-protected endpoint that writes into a task's flow |
 | `gitlab` | `core/src/extensions/gitlab/` | Comments, approvals, commits and pipelines on the merge requests your tasks bind, asks for unanswered threads and failed pipelines, and suggestions of open merge requests for your tasks’ Jira issues |
 | `slack` | `core/src/extensions/slack/` | Threads a task follows always, channels it follows when a message is related, and asks for both |

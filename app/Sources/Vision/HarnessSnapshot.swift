@@ -11,6 +11,7 @@ extension Snapshotter {
             let suffix = appearance == .aqua ? "light" : "dark"
             await toolRows(to: folder, model: model, appearance: appearance, suffix: suffix)
             await mcpServers(to: folder, model: model, appearance: appearance, suffix: suffix)
+            await skills(to: folder, model: model, appearance: appearance, suffix: suffix)
         }
     }
 
@@ -39,6 +40,16 @@ extension Snapshotter {
             McpStatus.Server(name: "notes", runs: "notes-server --stdio", target: "c", needsToken: false, state: "error", error: "There is no program called “notes-server”, or its folder is missing.", tools: []),
         ])
         await section(McpServersList(), "setup-mcp", to: folder, model: model, appearance: appearance, suffix: suffix)
+    }
+
+    private static func skills(to folder: URL, model: AppModel, appearance: NSAppearance.Name, suffix: String) async {
+        let before = model.skills
+        defer { model.skills = before }
+        model.skills = SkillList(folder: "/Users/you/.vision/skills", skills: [
+            SkillList.Skill(name: "release-notes", description: "How to write release notes for this team.", error: nil),
+            SkillList.Skill(name: "unfinished", description: "", error: "There is no SKILL.md in this folder."),
+        ])
+        await section(SkillsList(), "setup-skills", to: folder, model: model, appearance: appearance, suffix: suffix)
     }
 
     private static func call(_ id: String, _ title: String, _ status: String, detail: String? = nil, args: String? = nil, always: Bool = false) -> ToolCall {

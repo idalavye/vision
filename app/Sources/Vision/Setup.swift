@@ -825,6 +825,9 @@ struct SetupView: View {
                 SettingsBlock(title: "MCP servers", hint: "Tools from servers you add yourself. The assistant asks before one that may change something.") {
                     McpServersList()
                 }
+                SettingsBlock(title: "Skills", hint: "Your own instructions for kinds of request. The assistant reads one only when a request calls for it.") {
+                    SkillsList()
+                }
                 SettingsBlock(title: "Interruptions", hint: "How Vision tells you that something needs you.") {
                     VStack(spacing: 0) {
                         SwitchRow(title: "Open the notch", hint: "A strip at the top of the screen that opens on what is waiting.", isOn: $model.notchEnabled)
