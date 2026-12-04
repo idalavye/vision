@@ -38,7 +38,7 @@ extension Snapshotter {
         let haiku = SlashMenu.models("haiku", model)
         check(haiku.rows.map(\.id) == ["anthropic/claude-haiku-5-5", "typed"] && haiku.preferred == "anthropic/claude-haiku-5-5", "typing narrows the list")
         check(SlashMenu.models("custom/team-fast", model).preferred == "custom/team-fast", "an id as shown under the box is found")
-        check(SlashCommand.menu(for: "/", model)?.rows.map(\.title) == ["/model"] && SlashCommand.menu(for: "/mo", model)?.id == "commands"
+        check(SlashCommand.menu(for: "/", model)?.rows.map(\.title) == ["/model", "/prompt"] && SlashCommand.menu(for: "/mo", model)?.id == "commands"
               && SlashCommand.menu(for: "/model", model)?.id == "model", "a slash lists the commands, and a full name opens its own list")
         check(["hello", "/var", "/var/log is full", "/modelx", "/model\nmore", " /model"].allSatisfy { SlashCommand.menu(for: $0, model) == nil },
               "other text is only a message")

@@ -155,6 +155,18 @@ struct Composer: View {
             if slash.overDraft { slash.overDraft = false } else { text = "" }
             slash.problem = nil
             Task { slash.problem = await action(model) }
+        case .fill(let fetch):
+            text = ""
+            slash.problem = nil
+            Task {
+                let fetched = await fetch(model)
+                if let written = fetched.text, text.isEmpty {
+                    text = written
+                    slash.caret += 1
+                } else {
+                    slash.problem = fetched.problem ?? "The box was no longer empty, so the prompt was left out."
+                }
+            }
         }
         focused = true
     }

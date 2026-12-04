@@ -72,6 +72,8 @@ final class AppModel {
     var reviewBusy: String?
     /// The MCP servers in `mcp.json`. Nil until the core has said.
     var mcp: McpStatus?
+    /// A sign-in to an MCP server that could not be saved.
+    var mcpNote: String?
     /// The skills in the data folder.
     var skills: SkillList?
     /// The tools (GitLab, Slack, Jira) whose extension is connected right now.
@@ -176,7 +178,11 @@ final class AppModel {
             core = try CoreClient(node: node, script: script) { [weak self] method, line in
                 Task { @MainActor in
                     // A tool call is news for the chat only; everything else means something to read again.
-                    if method == "chat.tool" { self?.noteToolCall(line) } else { await self?.refresh() }
+                    switch method {
+                    case "chat.tool": self?.noteToolCall(line)
+                    case "mcp.credentials": await self?.keepMcpSignIns()
+                    default: await self?.refresh()
+                    }
                 }
             }
             await startNotifications()
@@ -185,7 +191,7 @@ final class AppModel {
             await applySavedConnection()
             await applySavedWebhook()
             await applySavedTools()
-            await applySavedMcpTokens()
+            await applySavedMcpSecrets()
             await applyCodeMode()
             await refresh()
         } catch {
