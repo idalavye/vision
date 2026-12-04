@@ -9,6 +9,11 @@ short `- ` line per change. `scripts/bump-version.mjs` turns Unreleased into the
 ## Unreleased
 
 - The assistant can start a task when you ask, bound to its Jira issue or merge request.
+- MCP support now uses Pi's own client: resources, prompts (`/prompt` in the message box), pictures, long answers saved and read in parts, lists that follow the server, and reconnecting by itself.
+- Sign in to remote MCP servers with OAuth from Settings; tokens stay in the Keychain.
+- Settings adds, edits and removes MCP servers, switches servers and single tools off, and takes secrets for `${NAME}` in headers and variables. `mcp.json` also takes the `mcpServers` shape.
+- Changed: MCP tools are now named `mcp__server__tool`, and in code mode a script gets their whole result.
+- The Pi packages are at 1.8.0. The conversation database is migrated on first start; an older Vision may not read it afterwards.
 - Fixed: times such as "now" and "5m" keep up with the clock instead of standing still until something else changes.
 
 ## 0.3.0 - 2026-12-04

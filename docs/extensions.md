@@ -251,7 +251,8 @@ vision.registerTools(() => [
 ```
 
 `run` returns the answer for the model, or `{ text, isError }`. Throw an `Error` with a plain sentence when the thing
-cannot be read. `title` is the line the chat shows. A tool without `readOnly: true` waits for the engineer to allow each
+cannot be read. It may also return `{ content, isError?, structured? }`, with text and pictures; a tool may set `namespace`
+(its group in code mode) and `structuredSchema` (the shape of `structured`, which a script gets). `title` is the line the chat shows. A tool without `readOnly: true` waits for the engineer to allow each
 call in the chat; give it `always: { allowed, remember }` to offer **Always allow this tool**. Mark a tool `readOnly`
 only if it changes nothing anywhere. What the arguments carry still leaves this Mac when the tool asks a service for
 something.
@@ -339,7 +340,7 @@ Each is an ordinary extension and a reference for writing your own.
 |---|---|---|
 | `sessions` | `core/src/extensions/sessions/` | pi's sessions, read from `~/.pi/agent/sessions` |
 | `assistant` | `core/src/extensions/assistant/` | The chat assistant on Pi Durable (text and images), and the AI connection methods |
-| `mcp` | `core/src/extensions/mcp/` | Tools from the MCP servers in `mcp.json`, for the assistant |
+| `mcp` | `core/src/extensions/mcp/` | The MCP servers in `mcp.json`: tools and resources for the assistant, prompts for you |
 | `skills` | `core/src/extensions/skills/` | `read_skill`, over the folders in `skills` |
 | `webhooks` | `core/src/extensions/webhooks.ts` | A token-protected endpoint that writes into a task's flow |
 | `gitlab` | `core/src/extensions/gitlab/` | Comments, approvals, commits and pipelines on the merge requests your tasks bind, asks for unanswered threads and failed pipelines, and suggestions of open merge requests for your tasks’ Jira issues |

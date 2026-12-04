@@ -20,6 +20,7 @@ see whether it looked.
 | `list_sessions`, `read_session` | sessions | Coding-agent sessions, and the latest messages in one |
 | `read_pi_messages` | pi | What pi sessions sent to Vision |
 | `read_skill` | skills | One of [your skills](#skills) |
+| `list_mcp_resources`, `read_mcp_resource`, `read_mcp_output` | mcp | What your [MCP servers](#mcp-servers) offer to read |
 
 All of them only read, through the connection the extension already has. A service that is not connected, or a thing
 that cannot be read, comes back as a plain sentence.
@@ -54,41 +55,78 @@ can send it.
 
 ## MCP servers
 
-You add servers in `<data folder>/mcp.json`, then press **Reload** under **Settings → MCP servers**. A program is run on
-this Mac and spoken to on its input and output; an address is reached over streamable HTTP.
+The `mcp` extension uses Pi's MCP client, `@earendil-works/pi-mcp`: a program is run on this Mac and spoken to on its
+input and output (stdio), an address is reached over streamable HTTP. You add servers under **Settings → MCP servers**,
+or in `<data folder>/mcp.json` followed by **Reload**.
 
 ```json
 {
-  "servers": {
-    "tracker": { "command": "npx", "args": ["-y", "some-server"], "env": { "REGION": "eu" }, "tokenEnv": "TRACKER_TOKEN" },
-    "docs": { "url": "https://example.com/mcp", "token": true }
+  "mcpServers": {
+    "tracker": { "command": "npx", "args": ["-y", "some-server"], "env": { "API_KEY": "${TRACKER_KEY}" } },
+    "docs": { "url": "https://example.com/mcp" }
   }
 }
 ```
 
-A name is lower-case letters, digits and dashes, at most 24. A program may also have `cwd`.
+The `mcpServers` shape other clients use and Vision's earlier `servers` one are both read, with the same entries. A name
+is letters, digits, `-` and `_`, at most 64. An entry has `command` (with `args`, `env`, `cwd`) or `url` (with
+`headers`, `oauth`), and may have `enabled`, `description`, `timeout` (seconds one call may take, otherwise 120),
+`protocol`, `tokenEnv` and `token`.
 
-**No token goes in the file.** `tokenEnv` (the variable a program reads it from) or `token: true` (sent to an address as
-a bearer token) says one is needed. You add it in Settings; it is kept in the Keychain, handed to the core at each start,
-and held in memory only. `headers`, secret-looking `env` names and tokens in an address are refused. An address must be
-`https`, or on this computer. A saved token and a standing "always allow" belong to the entry as written: change the
-command or address and both are asked for again.
+### Secrets
+
+**No token goes in the file.** Write `${NAME}` in `env`, `headers` or `oauth.clientSecret` and Settings asks for the
+value; `HOME`, `USER`, `PATH` and the few other variables a program gets anyway are filled from your environment.
+`tokenEnv` (the variable a program reads a token from) and `token: true` (sent to an address as a bearer token) still
+work. A literal value under a secret-looking name, and tokens in an address, are refused. Values are kept in the
+Keychain, handed to the core at each start, held in memory only, and replaced by `•••` in what a server answers.
+
+An address must be `https`, or on this computer. A saved secret, a sign-in and a standing "always allow" belong to the
+entry as written: change the command, address, variables, headers or OAuth settings and they are asked for again.
 
 A program starts with a short list of your environment variables (such as `HOME` and `PATH`), not all of them. It still
 runs with your permissions and has no sandbox. **Adding a server is trusting its code.**
 
-Its tools are named `server__tool`. One the server marks read-only runs without asking. That mark is the server's own
-claim, and what the assistant puts in the arguments reaches the server. Every other tool waits for you, as above;
-**Always allow this tool** is remembered per server and tool, applies only to the chat, and **Ask again** in Settings
-takes it back.
+### Signing in (OAuth)
 
-A server that does not start, or stops, is listed with its error. The assistant works without it.
+An address with no credential of its own (or with an `oauth` object) that answers "unauthorized" is marked **Needs
+sign-in**. **Sign in** gets the authorization page from the core and the app opens it in your browser; the browser comes
+back to a listener on `127.0.0.1`. Vision registers itself with the server if it can (or uses `oauth.clientId`). Tokens
+and the registration are kept in the Keychain; the core renews tokens and hands the new ones back to be saved.
+**Sign out** forgets them. The core never opens a browser, and nothing opens without that press.
 
-Pi Durable 1.7.0 has no MCP client, so the `mcp` extension has a small one of its own: tools only, no resources, prompts,
-sampling or OAuth sign-in.
+### What the assistant gets
 
-The app calls `mcp.status`, `mcp.reload`, `mcp.setToken { name, target, token }` and `mcp.askAgain { name, tool }`; the
-core sends `mcp.changed` when a server's state or tools change.
+- **Tools**, named `mcp__server__tool`. One the server marks read-only (`readOnlyHint`) runs without asking. That mark
+  is the server's own claim, and what the assistant puts in the arguments reaches the server. Every other tool waits for
+  you, as above; **Always allow this tool** is remembered per server and tool, applies only to the chat, and **Ask
+  again** in Settings takes it back. Each server and each tool can be switched off.
+- **Resources**, through `list_mcp_resources` (resources and templates) and `read_mcp_resource`. Both only read.
+- **Long answers** are cut in the middle; the whole is saved under the extension's data folder (the newest 100 are
+  kept), and `read_mcp_output` reads parts of those files and nothing else. Pictures reach a model that takes images.
+- **Prompts** are for you: type `/prompt` in the message box, pick `server:name`, add its arguments (`name=value`, or in
+  order). The text lands in the box for you to read and send; nothing is sent on its own. Pictures in a prompt are left
+  out.
+- **In code mode** a script calls them as `tools.mcp__server__tool(…)`, under one namespace per server
+  (`describeNamespace("mcp__server")`), and gets the whole MCP result. The same wait applies.
+
+Tool, resource and prompt lists are read again when a server says they changed, without a restart. A program is told one
+root, its `cwd`, if it has one.
+
+### When something goes wrong
+
+A server is **Connecting**, **Connected**, **Needs a secret**, **Needs sign-in**, **Failed** (with why) or **Off**. One
+that stops or cannot be reached is tried again after 1, 2, 4 … seconds, six times; then **Reconnect** starts over.
+Stopping an answer cancels the call under way. Programs are stopped when Vision quits. The assistant works without any
+server.
+
+Not supported: the older HTTP+SSE transport, sampling and elicitation, and OAuth client ID metadata documents. A
+server's `outputSchema` is not passed to code mode.
+
+The app calls `mcp.status`, `mcp.reload`, `mcp.reconnect`, `mcp.entry`, `mcp.save`, `mcp.remove`, `mcp.setEnabled`,
+`mcp.setToolEnabled`, `mcp.askAgain`, `mcp.setSecrets`, `mcp.setOAuth`, `mcp.takeCredentials`, `mcp.signIn`,
+`mcp.cancelSignIn`, `mcp.signOut` and `mcp.prompt`. The core sends `mcp.changed` when a server's state or lists change,
+and `mcp.credentials` when there is a sign-in to save or forget.
 
 ## Skills
 
@@ -113,7 +151,7 @@ long answer is cut at 16,000 characters, and at most 40 skills are offered. An e
 A skill is the one thing a tool returns that the assistant treats as instructions, so **read a skill before you add
 it**. It gives no new powers: a tool that asks still asks.
 
-Pi Durable 1.7.0 has no skills of its own; this is the `skills` extension. The app calls `skills.list`.
+Pi Durable has no skills of its own; this is the `skills` extension. The app calls `skills.list`.
 
 ## Code mode
 
