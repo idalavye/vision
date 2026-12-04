@@ -168,7 +168,7 @@ concurrently and each reply carries its request's `id`.
 | `connection.check` | assistant | Validates an address and returns the base URL requests are built on. |
 | `connection.models` | assistant | The service's model list: Anthropic's through its SDK, otherwise `GET <base>/models`. |
 | `connection.test` | assistant | The same request, reported as one sentence plus the model ids and a suggested model. |
-| `connection.use` | assistant | Switches to `{ providerId, address, model, apiKey? }`. The key stays in memory. |
+| `connection.use` | assistant | Switches to `{ providerId, address, model, apiKey? }`. The key stays in memory. The conversation stays; see [Changing model](#changing-model). |
 | `connection.current` | assistant | `{ model }`, as `provider/modelId`, or null. |
 | `connection.clear` | assistant | Stops using the connection. |
 | `chat.send` | assistant | `{ text, images?, requestId? }` → `{ text, submissionId }`. `images` is a list of `{ mimeType, data }`, the data in base64; `text` may be empty when there are images. See [Images in chat](#images-in-chat). The assistant may change a task's state on the way. |
@@ -217,6 +217,16 @@ Extensions may send their own with `vision.notify`.
 | `-32004` | No such task. |
 | `-32003` | `dev.seed` on a store that already has tasks. |
 | `-32000` | An extension's method threw. The message is the error's message. |
+
+## Changing model
+
+`/model` in the message box (or a click on the model's name under it) switches without Settings. The app does it with
+the two methods above: `connection.test` for each connected provider's model list, asked once a run, and
+`connection.use` with that provider's saved address and its key read from the Keychain. The core keeps no list of
+providers.
+
+`connection.use` takes effect at once. An answer still being written is finished by the model it was asked of, and the
+next message waits for it before it goes to the new one. `connection.clear` and quitting do not wait.
 
 ## Images in chat
 

@@ -197,6 +197,11 @@ export class Assistant {
 		}
 	}
 
+	/** The answer under way is waiting for the engineer's press, so it will not finish by itself. */
+	get asking(): boolean {
+		return this.calls.asking;
+	}
+
 	/** The engineer's press on a call that waits. */
 	allow(callId: string, decision: Decision): Promise<void> {
 		return this.calls.answer(this.harness as never, callId, decision);

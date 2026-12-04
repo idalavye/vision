@@ -22,14 +22,32 @@ export default function assistant(vision: VisionAPI): void {
 	let open: Promise<Assistant> | undefined;
 	/** The assistant that is answering, once it is open. */
 	let current: Assistant | undefined;
+	/** The messages the open assistant is still answering. */
+	let answering = new Set<Promise<unknown>>();
+	/** Settles when every assistant replaced by another model has closed; the next one opens after it. */
+	let closing: Promise<unknown> = Promise.resolve();
 
-	async function use(next: ActiveConnection | undefined): Promise<void> {
+	/**
+	 * Takes `next` into use at once. With `finish`, the assistant being replaced is closed only when its answers are in:
+	 * closed under them, a message sent just before a change of model would never be answered. An answer that waits
+	 * for a press is the exception: it would hold the old model open until someone pressed, so it is dropped and its
+	 * call never runs.
+	 */
+	async function use(next: ActiveConnection | undefined, finish = false): Promise<void> {
 		lastBoard = "";
 		const previous = open;
+		const waiting = finish && current?.asking !== true ? [...answering] : [];
 		open = undefined;
-		current = undefined;
+		answering = new Set();
+		// While an answer is still coming, its assistant stays the one a call's buttons reach.
+		if (waiting.length === 0) current = undefined;
 		connection = next;
-		if (previous) await (await previous).close().catch((error) => vision.log("closing the assistant failed:", error));
+		if (!previous) return;
+		const closed = Promise.allSettled(waiting)
+			.then(async () => (await previous).close())
+			.catch((error) => vision.log("closing the assistant failed:", error));
+		closing = Promise.all([closing, closed]);
+		if (waiting.length === 0) await closed;
 	}
 
 	const label = () => (connection ? `${connection.providerId}/${connection.model}` : null);
@@ -67,7 +85,7 @@ export default function assistant(vision: VisionAPI): void {
 		if (!model) throw new Error("Pick a model.");
 		const apiKey = text(p, "apiKey");
 		if (PROVIDERS[providerId].needsKey && !apiKey) throw new Error(`Add your ${PROVIDERS[providerId].name} API key.`);
-		await use({ providerId, baseUrl: checked.baseUrl, model, ...(apiKey ? { apiKey } : {}) });
+		await use({ providerId, baseUrl: checked.baseUrl, model, ...(apiKey ? { apiKey } : {}) }, true);
 		return { model: label(), baseUrl: checked.baseUrl };
 	});
 	vision.registerMethod("connection.clear", async () => {
@@ -80,10 +98,11 @@ export default function assistant(vision: VisionAPI): void {
 		const images = readImages(p.images);
 		if (!message && images.length === 0) throw new Error('"text" must be a non-empty string');
 		const requestId = text(p, "requestId") || randomUUID();
-		const turn = queue.then(async () => {
+		const run = async () => {
 			if (!connection) throw new Error("No AI connection yet. Add one in Settings.");
-			const { model } = connection;
-			open ??= Assistant.open(join(vision.dataDir, "durable.sqlite"), connection, vision.assistantTools(), IN_VISION, codeMode);
+			const using = connection;
+			const { model } = using;
+			open ??= closing.then(() => Assistant.open(join(vision.dataDir, "durable.sqlite"), using, vision.assistantTools(), IN_VISION, codeMode));
 			const assistant = (current = await open);
 			if (images.length > 0 && !(await assistant.takesImages())) {
 				throw new Error(`${model} can't read images. Send the message without them, or pick another model in Settings.`);
@@ -99,8 +118,18 @@ export default function assistant(vision: VisionAPI): void {
 				canAsk: p.interactive === true,
 				changed: (call) => vision.notify("chat.tool", { requestId, call }),
 			}, codeMode);
-			lastBoard = board;
+			// Unless the model changed meanwhile: its assistant is then given the list afresh.
+			if (using === connection) lastBoard = board;
 			return answer;
+		};
+		const turn = queue.then(() => {
+			// A message belongs to the assistant that is open when its turn comes, not the one open when it was sent:
+			// `run` reads the connection and `open` before its first await, so it joins the right set.
+			const answered = run();
+			answering.add(answered);
+			const done = () => answering.delete(answered);
+			answered.then(done, done);
+			return answered;
 		});
 		queue = turn.catch(() => undefined);
 		return turn;

@@ -13,6 +13,8 @@ enum Snapshotter {
 
     /// Images the message box starts with in the pictures of attaching; empty in a real run.
     static var attachments: [Attachment] = []
+    /// Text the message box starts with in the pictures of its command list; empty in a real run.
+    static var draft = ""
 
     /// The tool whose form a render of Settings shows open.
     static var openTool = "gitlab"
@@ -48,6 +50,8 @@ enum Snapshotter {
         guard folder != nil || iconFolder != nil || installerArtFolder != nil else { return }
         Settings.ephemeral = true
         setenv("VISION_DATA_DIR", scratch.path, 1)
+        // And never the real Anthropic: a closed port on this computer.
+        setenv("VISION_ANTHROPIC_URL", "http://127.0.0.1:9", 1)
         setenv("VISION_HOOKS_PORT", "0", 1)
         // Never your own pi: the pictures show the sample sessions below.
         setenv("VISION_PI_SESSIONS_DIR", scratch.appendingPathComponent("pi-sessions").path, 1)
@@ -230,6 +234,7 @@ enum Snapshotter {
         await newTask(to: folder, model: model)
         await images(to: folder, model: model)
         await harness(to: folder, model: model)
+        await slashCommands(to: folder, model: model)
         try? FileManager.default.removeItem(at: scratch)
         NSApp.terminate(nil)
     }

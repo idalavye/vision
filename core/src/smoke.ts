@@ -10,6 +10,7 @@ import { Store } from "./kernel/store.js";
 import { smokeDelegation } from "./smoke.delegation.js";
 import { smokeHarness } from "./smoke.harness.js";
 import { smokeImages } from "./smoke.images.js";
+import { smokeModels } from "./smoke.models.js";
 import { smokeJira } from "./smoke.jira.js";
 import { smokePi } from "./smoke.pi.js";
 
@@ -1272,6 +1273,7 @@ try {
 		check("through Anthropic the same tool puts it back", sawTools.includes("set_task_state") && afterReopen.state === "waiting" && reopened.text.includes("is now waiting on the engineer."), `${afterReopen.state}: ${reopened.text}`);
 		await smokeImages({ call, check, anthropicBody: () => sawAnthropicBody });
 		await smokeHarness({ call, check, dataDir, piSessionsDir, origin, notifications });
+		await smokeModels({ call, check });
 	} finally {
 		fake.close();
 	}

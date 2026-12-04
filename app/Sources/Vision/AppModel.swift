@@ -63,6 +63,8 @@ final class AppModel {
     /// The AI provider in use, and which providers have a key saved on this Mac.
     var activeProvider: String?
     var keyed: Set<String> = []
+    /// Each connected provider's models, once the `/model` list has asked for them. Kept for this run.
+    var modelLists: [String: ModelList] = [:]
     /// The merge request open for review, the thread selected in it, and what is happening to it.
     var review: MRReview?
     var reviewThread: String?
@@ -260,6 +262,8 @@ final class AppModel {
         struct Used: Decodable, Sendable { let model: String? }
         do {
             let used: Used = try await core.call("connection.use", params)
+            // Another address or key may list other models.
+            if !typedKey.isEmpty || address != AIProvider.named(provider)?.address { modelLists[provider] = nil }
             Settings.set(address, for: "ai.providers.\(provider).address")
             Settings.set(model, for: "ai.providers.\(provider).model")
             Settings.set(provider, for: "ai.active")
@@ -283,6 +287,7 @@ final class AppModel {
         Settings.setSecret(nil, for: "ai_key:\(id)")
         for key in ["address", "model", "keyTail"] { Settings.set(nil, for: "ai.providers.\(id).\(key)") }
         keyed.remove(id)
+        modelLists[id] = nil
         guard activeProvider == id else { return }
         Settings.set(nil, for: "ai.active")
         activeProvider = nil

@@ -16,6 +16,7 @@ short `- ` line per change. `scripts/bump-version.mjs` turns Unreleased into the
 - Add your own MCP servers in `mcp.json` and see them under Settings. The assistant asks before it runs a tool that may change something.
 - Skills: put a folder with a `SKILL.md` in the data folder, and the assistant reads it when a request calls for it.
 - Code mode, off until you switch it on in Settings: the assistant writes a sealed script for work that takes many tool calls.
+- Type `/model` in the message box, or click the model's name under it, to switch models without opening Settings.
 
 ## 0.2.1 - 2026-12-03
 

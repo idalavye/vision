@@ -185,6 +185,11 @@ export class Calls {
 		);
 	}
 
+	/** A call is waiting for the engineer's press. */
+	get asking(): boolean {
+		return this.waiting.size > 0;
+	}
+
 	begin(turn: Turn): void {
 		this.turn = turn;
 		this.views = new Map();
