@@ -8,6 +8,8 @@ short `- ` line per change. `scripts/bump-version.mjs` turns Unreleased into the
 
 ## Unreleased
 
+## 0.3.0 - 2026-12-04
+
 - Setup and Settings have a Permissions section: what macOS has to allow, what you lose without it, and a button to fix it.
 - Fixed: typing J or K in a review reply no longer jumps to another thread. Escape leaves the reply box.
 - In a merge request review, say a thread needs no reply, or send a 👍 and move on.
