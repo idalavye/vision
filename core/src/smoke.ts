@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { Store } from "./kernel/store.js";
+import { smokeDelegation } from "./smoke.delegation.js";
 import { smokeImages } from "./smoke.images.js";
 import { smokeJira } from "./smoke.jira.js";
 import { smokePi } from "./smoke.pi.js";
@@ -318,8 +319,10 @@ writeFileSync(
 `,
 );
 writeFileSync(join(dataDir, "extensions", "broken.js"), "export default function () { throw new Error('It broke on purpose.'); }\n");
+// Pieces: no agent is started, and git reads none of your settings.
+const pieces = { VISION_PIECE_RUNNER: "stand-in", VISION_PIECES_POLL_MS: "50", VISION_SHELL_ENV: "off", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 const child = spawn(process.execPath, [join(here, "main.js")], {
-	env: { ...process.env, VISION_PI_AGENT_DIR: piAgentDir, VISION_PI_SESSIONS_DIR: piSessionsDir, VISION_PI_LINK: "", VISION_DATA_DIR: dataDir, VISION_HOOKS_PORT: "0", VISION_ANTHROPIC_URL: origin, VISION_SLACK_URL: `${origin}/slack`, VISION_GITLAB_POLL_MS: "3600000", VISION_SLACK_POLL_MS: "3600000", VISION_JIRA_POLL_MS: "3600000" },
+	env: { ...process.env, ...pieces, VISION_PI_AGENT_DIR: piAgentDir, VISION_PI_SESSIONS_DIR: piSessionsDir, VISION_PI_LINK: "", VISION_DATA_DIR: dataDir, VISION_HOOKS_PORT: "0", VISION_ANTHROPIC_URL: origin, VISION_SLACK_URL: `${origin}/slack`, VISION_GITLAB_POLL_MS: "3600000", VISION_SLACK_POLL_MS: "3600000", VISION_JIRA_POLL_MS: "3600000" },
 	stdio: ["pipe", "pipe", "inherit"],
 });
 
@@ -1190,6 +1193,7 @@ try {
 	await checkSuggestions();
 	await smokePi({ call, check, dataDir, agentDir: piAgentDir });
 	await smokeJira({ call, check, dataDir });
+	await smokeDelegation({ call, check, dataDir });
 	await checkDelete();
 	await checkLock();
 

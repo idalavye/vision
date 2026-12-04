@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Extension } from "./api.js";
 import assistant from "./extensions/assistant/index.js";
+import delegation from "./extensions/delegation/index.js";
 import gitlab from "./extensions/gitlab/index.js";
 import jira from "./extensions/jira/index.js";
 import pi from "./extensions/pi/index.js";
@@ -18,6 +19,7 @@ import { seedSample } from "./seed.js";
 const BUILT_IN: [string, Extension][] = [
 	["sessions", sessions],
 	["pi", pi],
+	["delegation", delegation],
 	["assistant", assistant],
 	["webhooks", webhooks],
 	["gitlab", gitlab],
