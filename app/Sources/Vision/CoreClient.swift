@@ -47,10 +47,10 @@ final class CoreClient: @unchecked Sendable {
     private var pending: [Int: CheckedContinuation<Data, any Error>] = [:]
     private var nextID = 1
     private var buffer = Data()
-    private let onNotification: @Sendable (String) -> Void
+    private let onNotification: @Sendable (String, Data) -> Void
 
-    /// `onNotification` receives the method name of each server notification, on a background queue.
-    init(node: URL, script: URL, onNotification: @escaping @Sendable (String) -> Void) throws {
+    /// `onNotification` receives the method name and the whole line of each server notification, on a background queue.
+    init(node: URL, script: URL, onNotification: @escaping @Sendable (String, Data) -> Void) throws {
         self.onNotification = onNotification
         let stdin = Pipe()
         let stdout = Pipe()
@@ -86,7 +86,7 @@ final class CoreClient: @unchecked Sendable {
             if let id = object["id"] as? Int, let continuation = pending.removeValue(forKey: id) {
                 continuation.resume(returning: line)
             } else if let method = object["method"] as? String {
-                onNotification(method)
+                onNotification(method, line)
             }
         }
     }

@@ -17,6 +17,9 @@ enum Snapshotter {
     /// The tool whose form a render of Settings shows open.
     static var openTool = "gitlab"
 
+    /// The MCP server a render of Settings shows open.
+    static var openServer = "tracker"
+
     /// What the Jira extension writes into a task, on the sample task that binds PAY-1312.
     private static func sampleJira(into model: AppModel) {
         let clock = ISO8601DateFormatter()
@@ -226,6 +229,7 @@ enum Snapshotter {
         await delete(to: folder, model: model)
         await newTask(to: folder, model: model)
         await images(to: folder, model: model)
+        await harness(to: folder, model: model)
         try? FileManager.default.removeItem(at: scratch)
         NSApp.terminate(nil)
     }

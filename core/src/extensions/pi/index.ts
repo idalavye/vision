@@ -69,6 +69,26 @@ export default async function pi(vision: VisionAPI): Promise<void> {
 		messages: said,
 	});
 
+	// For the chat assistant: reading only. Nothing here lets it send a prompt; that stays the engineer's button.
+	vision.registerTools(() => [
+		{
+			name: "read_pi_messages",
+			description: "Read the latest message each pi session sent to Vision, and which sessions are connected.",
+			parameters: { type: "object", properties: {}, additionalProperties: false },
+			readOnly: true,
+			title: () => "Read messages from pi sessions",
+			run: () => {
+				const connected = link.sessions().map((session) => `${labelOf(session)} (id ${session.id})`);
+				const lines = said.slice(0, 10).map((m) => `- ${m.name}, ${m.at}: ${clip(m.text, 700)}`);
+				return [
+					connected.length === 0 ? "No pi session is connected." : `Connected: ${connected.join(", ")}.`,
+					lines.length === 0 ? "No session has sent Vision a message." : "Latest messages:",
+					...lines,
+				].join("\n");
+			},
+		},
+	]);
+
 	// A session that has not written its file yet is still one you can send to.
 	vision.registerSessions({
 		id: "pi-connected",

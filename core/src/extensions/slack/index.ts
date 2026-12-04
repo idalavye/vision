@@ -2,6 +2,7 @@ import { join } from "node:path";
 import type { VisionAPI } from "../../api.js";
 import { clip, loadJson, message, param, saveJson } from "../shared.js";
 import { askAboutMessage, askAboutThread } from "./asks.js";
+import { threadTools } from "./read.js";
 
 /**
  * Slack. A task follows Slack in two ways:
@@ -254,6 +255,16 @@ export default function slack(vision: VisionAPI): void {
 			busy = false;
 		}
 	}
+
+	// What the chat assistant can read (./read.ts).
+	threadTools<Connection>(vision, {
+		connection: () => connection,
+		parse: parseSlack,
+		replies: async (conn, channel, ts) => (await call<{ messages: Message[] }>(conn.token, "conversations.replies", { channel, ts, limit: "200" })).messages,
+		who: (conn, said) => nameOf(conn, said.user, said.username ?? "Someone"),
+		channel: channelName,
+		readable,
+	});
 
 	const every = Number(process.env.VISION_SLACK_POLL_MS ?? 30_000);
 	const timer = setInterval(() => void poll().catch(() => undefined), every);

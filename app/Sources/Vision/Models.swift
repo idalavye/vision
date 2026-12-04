@@ -133,6 +133,9 @@ struct ChatMessage: Identifiable, Hashable {
     var text: String
     var pending = false
     var images: [Attachment] = []
+    /// What the assistant read or ran for this answer, and the request its news is matched by.
+    var tools: [ToolCall] = []
+    var request: String?
 }
 
 enum Rel {
