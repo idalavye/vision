@@ -54,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Only readable now. Opened at login, Vision starts hidden: the notch is there and no window comes forward.
         let atLogin = LoginItem.openedAtLogin(NSAppleEventManager.shared().currentAppleEvent)
         SystemNotifications.listen()
+        Clock.shared.start()
         // Run from `swift run` there is no bundle, so ask to be a regular, foreground app.
         NSApp.setActivationPolicy(.regular)
         if !atLogin { NSApp.activate(ignoringOtherApps: true) }

@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import Observation
 
 enum TaskState: String, Codable, Sendable, CaseIterable {
     case waiting, later, done
@@ -138,9 +140,37 @@ struct ChatMessage: Identifiable, Hashable {
     var request: String?
 }
 
+/// The time relative labels are written against. A view that reads it while drawing is drawn again when it moves, so a
+/// "now" does not stay "now" for as long as nothing else changes on the screen.
+@MainActor
+@Observable
+final class Clock {
+    static let shared = Clock()
+    private(set) var now = Date.now
+    @ObservationIgnored private var timer: Timer?
+
+    /// Often enough that a label is never more than a quarter of a minute behind. Not started in a snapshot run, whose
+    /// pictures must not depend on when they were taken.
+    func start() {
+        guard timer == nil else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { _ in
+            Task { @MainActor in Clock.shared.move() }
+        }
+        // A timer does not fire while the Mac sleeps; coming back, the labels are right at once.
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            Task { @MainActor in Clock.shared.move() }
+        }
+    }
+
+    func move(to date: Date = .now) { now = date }
+}
+
 enum Rel {
+    /// Against the app's clock, so the view that asks is drawn again as time passes.
+    @MainActor static func ago(_ iso: String) -> String { ago(iso, now: max(Clock.shared.now, .now)) }
+
     /// "now", "9m", "2h", "3d" from an ISO 8601 timestamp.
-    static func ago(_ iso: String, now: Date = .now) -> String {
+    static func ago(_ iso: String, now: Date) -> String {
         let parser = ISO8601DateFormatter()
         parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         guard let date = parser.date(from: iso) else { return "" }
