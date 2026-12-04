@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
+import { type McpStatus, smokeMcp } from "./smoke.mcp.js";
 
 export interface Harness {
 	call<T>(method: string, params?: Record<string, unknown>): Promise<T>;
@@ -116,6 +117,7 @@ export async function smokeHarness(smoke: Harness): Promise<void> {
 		await smoke.call("connection.use", { providerId: "custom", address: model.address, model: "stand-in", apiKey: "test-key" });
 		await reading(smoke, model);
 		await servers(smoke, model);
+		await smokeMcp(smoke, model);
 		await skills(smoke, model);
 		await scripts(smoke, model);
 	} finally {
@@ -268,6 +270,8 @@ function httpServer(seen: string[]): Server {
 		request.on("end", () => {
 			if (request.headers.authorization !== `Bearer ${REMOTE_TOKEN}`) return void response.writeHead(401).end();
 			if (request.method === "DELETE") return void response.writeHead(204).end();
+			// It has no stream of its own to send notifications on.
+			if (request.method === "GET") return void response.writeHead(405).end();
 			const { id, method } = JSON.parse(body) as { id?: number; method: string };
 			seen.push(`${method} ${request.headers["mcp-session-id"] ?? "-"}`);
 			if (id === undefined) return void response.writeHead(202).end();
@@ -280,11 +284,6 @@ function httpServer(seen: string[]): Server {
 			response.writeHead(200, { "Content-Type": "text/event-stream" }).end(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id, result })}\n\n`);
 		});
 	});
-}
-
-export interface McpStatus {
-	problem: string | null;
-	servers: { name: string; state: string; error: string | null; target: string; needsToken: boolean; tools: { name: string; access: string }[] }[];
 }
 
 export async function until<T>(read: () => T | undefined | Promise<T | undefined>, what: string): Promise<T> {
@@ -332,36 +331,36 @@ async function servers(smoke: Harness, model: StandInModel): Promise<void> {
 	const status = () => call<McpStatus>("mcp.status");
 	const state = async (name: string) => (await status()).servers.find((server) => server.name === name);
 	const note = () => (existsSync(notes) ? readFileSync(notes, "utf8") : "");
-	const add = (line: string) => `CALL tracker__add_note ${JSON.stringify({ line })}`;
+	const add = (line: string) => `CALL mcp__tracker__add_note ${JSON.stringify({ line })}`;
 	try {
 		writeFileSync(file, JSON.stringify(written));
 		const loaded = await call<McpStatus>("mcp.reload");
 		const byName = Object.fromEntries(loaded.servers.map((server) => [server.name, server]));
 		check(
 			"a server that starts is listed with its tools and what each needs",
-			byName.tracker?.state === "ready" && byName.tracker.tools.map((t) => `${t.name}:${t.access}`).join() === "read_note:reads,add_note:asks",
+			byName.tracker?.state === "connected" && byName.tracker.tools.map((t) => `${t.name}:${t.access}`).join() === "read_note:reads,add_note:asks",
 			byName.tracker,
 		);
-		check("one that cannot start says why", byName.broken?.state === "error" && byName.broken.error?.includes("no program called") === true, byName.broken?.error);
+		check("one that cannot start says why", byName.broken?.state === "failed" && byName.broken.error?.includes("no program called") === true, byName.broken?.error);
 		check("one that needs a token waits for it", byName.remote?.state === "needs-token" && byName.locked?.state === "needs-token", loaded.servers.map((s) => s.state));
-		check("a token written in the file is refused", byName.leaky?.state === "error" && byName.leaky.error?.startsWith("Don't write tokens in mcp.json.") === true, byName.leaky?.error);
+		check("a token written in the file is refused", byName.leaky?.state === "failed" && byName.leaky.error?.startsWith("Don't write tokens in mcp.json.") === true, byName.leaky?.error);
 		const plain = await ask(smoke, "Hello.");
 		check("and none of that stops the assistant", plain.text.length > 0, plain.text);
 
-		const refused = await call<McpStatus>("mcp.setToken", { name: "remote", target: byName.remote?.target, token: "wrong" });
+		const refused = await call<McpStatus>("mcp.setSecrets", { name: "remote", target: byName.remote?.target, values: { token: "wrong" } });
 		check("a refused token is said", refused.servers.find((s) => s.name === "remote")?.error === "The server did not accept the token.", refused.servers);
-		const stale = await call("mcp.setToken", { name: "remote", target: "another", token: REMOTE_TOKEN }).then(() => "resolved", (e: Error) => e.message);
-		check("a token saved for another entry is not taken", stale === "This server's entry changed. Add its token again.", stale);
-		await call("mcp.setToken", { name: "remote", target: byName.remote?.target, token: REMOTE_TOKEN });
-		await call("mcp.setToken", { name: "locked", target: byName.locked?.target, token: PROGRAM_TOKEN });
-		check("with its token an HTTP server is ready", (await state("remote"))?.state === "ready" && seen.includes("tools/list s-1"), seen);
+		const stale = await call("mcp.setSecrets", { name: "remote", target: "another", values: { token: REMOTE_TOKEN } }).then(() => "resolved", (e: Error) => e.message);
+		check("a token saved for another entry is not taken", stale === "This server's entry changed. Add its secrets again.", stale);
+		await call("mcp.setSecrets", { name: "remote", target: byName.remote?.target, values: { token: REMOTE_TOKEN } });
+		await call("mcp.setSecrets", { name: "locked", target: byName.locked?.target, values: { token: PROGRAM_TOKEN } });
+		check("with its token an HTTP server is ready", (await state("remote"))?.state === "connected" && seen.includes("tools/list s-1"), seen);
 
-		const read = await ask(smoke, "CALL tracker__read_note {}");
+		const read = await ask(smoke, "CALL mcp__tracker__read_note {}");
 		check("a tool marked read-only runs without asking", read.text.includes("The note says hello.") && read.tools[0]?.status === "done", read);
 		check("a server does not inherit Vision's environment", read.text.includes("leaked=nothing"), read.text);
-		const keyed = await ask(smoke, "CALL locked__read_note {}");
+		const keyed = await ask(smoke, "CALL mcp__locked__read_note {}");
 		check("a program gets its token, and an answer that repeats it is masked", keyed.text.includes("key=•••") && !keyed.text.includes(PROGRAM_TOKEN), keyed.text);
-		const searched = await ask(smoke, "CALL remote__search {}");
+		const searched = await ask(smoke, "CALL mcp__remote__search {}");
 		check("an HTTP tool answers over a stream", searched.text.includes("Found one page."), searched.text);
 
 		const unwatched = await ask(smoke, add("from a draft"));
@@ -474,15 +473,15 @@ async function scripts(smoke: Harness, model: StandInModel): Promise<void> {
 		const sealed = await run("return [typeof process, typeof require, typeof fetch, typeof WebSocket].join()");
 		check("switched on, a script runs with no Node, files or network", offered().includes("codemode") && sealed.text.includes("undefined,undefined,undefined,undefined"), sealed);
 		const system = words(model.requests.at(-1)?.messages[0]?.content);
-		check("the model is told which tools a script can call", system.includes("tracker__add_note"), system.slice(0, 300));
-		const reads = await run("const a = await tools.tracker__read_note({}); const b = await tools.list_sessions({}); return a.length > 0 && b.length > 0 ? 'READ_BOTH' : 'no'");
+		check("the model is told which tools a script can call", system.includes("mcp__tracker__add_note"), system.slice(0, 300));
+		const reads = await run("const a = await tools.mcp__tracker__read_note({}); const b = await tools.list_sessions({}); return a.content[0].text.length > 0 && b.length > 0 ? 'READ_BOTH' : 'no'");
 		check(
 			"a script reads without asking, and the chat shows each call",
 			reads.text.includes("READ_BOTH") && reads.tools.map((t) => t.title).sort().join("|") === "Listed coding sessions|Run a script|tracker: read_note" && reads.tools.every((t) => t.status === "done"),
 			reads.tools,
 		);
 
-		const adds = (line: string) => `try { await tools.tracker__add_note({ line: ${JSON.stringify(line)} }); return "RAN" } catch (error) { return "REFUSED " + error.message }`;
+		const adds = (line: string) => `try { await tools.mcp__tracker__add_note({ line: ${JSON.stringify(line)} }); return "RAN" } catch (error) { return "REFUSED " + error.message }`;
 		const unwatched = await run(adds("from a draft"));
 		check("away from the chat a script cannot run a tool that asks", note() === "" && unwatched.text.includes("REFUSED") && unwatched.text.includes("only be given in the chat"), unwatched);
 
@@ -497,7 +496,7 @@ async function scripts(smoke: Harness, model: StandInModel): Promise<void> {
 		const ran = await allowed.answer;
 		check("allowed, it runs", note() === "allowed by script\n" && said(ran).includes("RAN"), ran);
 
-		const left = await run('tools.tracker__add_note({ line: "never awaited" }); return "GONE"', { interactive: true });
+		const left = await run('tools.mcp__tracker__add_note({ line: "never awaited" }); return "GONE"', { interactive: true });
 		check("a call the script did not wait for is not left to allow", !note().includes("never awaited") && left.tools.every((t) => t.status !== "waiting" && t.status !== "running"), left.tools);
 
 		const many = await run("for (let i = 0; i < 500; i++) await tools.list_sessions({}); return 'ALL'");

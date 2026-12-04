@@ -1,282 +1,290 @@
 /**
- * As much of the Model Context Protocol as Vision uses: start a server, list its tools, call one. Pi Durable has no MCP
- * client. Two transports: a program on this Mac that talks on stdin and stdout, and an HTTP address.
+ * One connection to one MCP server, over `@earendil-works/pi-mcp`. The protocol, both transports and their shutdown are
+ * the library's; here are Vision's choices about them: what a program inherits, what is listed, how lists are followed
+ * when they change, and how a failure is put into a sentence.
  */
-import { type ChildProcess, spawn } from "node:child_process";
 import { delimiter, dirname } from "node:path";
+import { pathToFileURL } from "node:url";
+import {
+	McpAbortError,
+	McpAuthRequiredError,
+	McpClient,
+	McpConnectionClosedError,
+	McpError,
+	McpHttpError,
+	McpInitializeRejectedError,
+	McpSessionExpiredError,
+	McpTimeoutError,
+	STATELESS_PROTOCOL_VERSION,
+	StdioTransport,
+	StreamableHttpTransport,
+	type AuthProvider,
+	type CallToolResult,
+	type ContentBlock,
+	type McpFetch,
+	type McpProtocolMode,
+	type McpTransport,
+	type ReadResourceResult,
+	type Resource,
+	type ResourceTemplate,
+	type Tool,
+} from "@earendil-works/pi-mcp";
 
-const VERSION = "2025-06-18";
-/** How long a server has to answer: while starting, and while running a tool. */
+/** How long a server has to answer: while starting or listing, and while running a tool. */
 const START = 30_000;
-const RUN = 120_000;
+export const RUN = 120_000;
+/** The most of any one list a server may give. */
+const MOST = 500;
 
-export interface McpTool {
+export interface Prompt {
 	name: string;
+	title?: string;
 	description?: string;
-	inputSchema?: Record<string, unknown>;
-	annotations?: { readOnlyHint?: boolean };
+	arguments?: { name: string; description?: string; required?: boolean }[];
 }
 
-export interface McpResult {
-	content?: { type: string; text?: string; uri?: string; resource?: { uri?: string; text?: string } }[];
-	structuredContent?: unknown;
-	isError?: boolean;
+export interface PromptMessage {
+	role: "user" | "assistant";
+	content: ContentBlock;
 }
 
-interface Frame {
-	id?: number | string;
-	method?: string;
-	result?: unknown;
-	error?: { message?: string };
+export interface Listing {
+	tools: Tool[];
+	resources: Resource[];
+	templates: ResourceTemplate[];
+	prompts: Prompt[];
+	/** The server offers resources, even if it lists none now. */
+	offersResources: boolean;
 }
 
 export type Where =
 	| { command: string; args: string[]; env: Record<string, string>; cwd?: string }
-	| { url: string; token?: string };
+	| { url: string; headers: Record<string, string>; auth?: AuthProvider };
 
-interface Transport {
-	request(method: string, params: unknown, timeout: number, signal?: AbortSignal): Promise<unknown>;
-	notify(method: string, params?: unknown): Promise<void>;
-	close(): void;
+export interface Events {
+	/** One of the lists is not what it was. */
+	changed(): void;
+	/** The connection is over, and Vision did not end it. */
+	ended(why: string): void;
 }
 
-/** What the server program inherits: enough to run, and none of what else this process happens to carry. */
-function environment(extra: Record<string, string>): NodeJS.ProcessEnv {
-	const env: NodeJS.ProcessEnv = {};
-	for (const name of ["HOME", "USER", "LOGNAME", "SHELL", "TERM", "TMPDIR", "LANG", "PATH"]) if (process.env[name]) env[name] = process.env[name];
+/** What a server program inherits: enough to run, and none of what else this process happens to carry. */
+export const INHERITED = ["HOME", "USER", "LOGNAME", "SHELL", "TERM", "TMPDIR", "LANG", "PATH"];
+
+function environment(extra: Record<string, string>): Record<string, string> {
+	const env: Record<string, string> = {};
+	for (const name of INHERITED) if (process.env[name]) env[name] = process.env[name] as string;
 	// An app opened from Finder has a bare PATH, so the usual places for node, npx and uvx are added.
 	env.PATH = [...(env.PATH?.split(delimiter) ?? []), dirname(process.execPath), "/opt/homebrew/bin", "/usr/local/bin"].join(delimiter);
 	return { ...env, ...extra };
 }
 
-function answered(frame: Frame): unknown {
-	if (frame.error) throw new Error(`The server said: ${frame.error.message ?? "something went wrong"}`);
-	return frame.result;
+/** A redirect would carry a token somewhere the file does not name. */
+const noRedirect: McpFetch = (input, init) => fetch(input, { ...init, redirect: "error" });
+
+export function transportFor(where: Where): () => McpTransport {
+	if ("command" in where) {
+		return () =>
+			new StdioTransport({ command: where.command, args: where.args, env: environment(where.env), inheritEnv: false, ...(where.cwd ? { cwd: where.cwd } : {}) });
+	}
+	return () => new StreamableHttpTransport({ url: where.url, headers: where.headers, fetch: noRedirect, ...(where.auth ? { authProvider: where.auth } : {}) });
 }
 
-class Stdio implements Transport {
-	private readonly child: ChildProcess;
-	private readonly pending = new Map<number, { resolve(frame: Frame): void; reject(error: Error): void }>();
-	private next = 1;
-	private buffer = "";
-	private complaint = "";
-	private over: Error | undefined;
-
-	constructor(
-		where: Extract<Where, { command: string }>,
-		private readonly heard: (method: string) => void,
-		ended: (why: string) => void,
-	) {
-		this.child = spawn(where.command, where.args, { env: environment(where.env), ...(where.cwd ? { cwd: where.cwd } : {}), stdio: ["pipe", "pipe", "pipe"] });
-		const end = (why: string) => {
-			if (this.over) return;
-			this.over = new Error(why);
-			for (const waiting of this.pending.values()) waiting.reject(this.over);
-			this.pending.clear();
-			ended(why);
-		};
-		this.child.on("error", (error: NodeJS.ErrnoException) =>
-			end(error.code === "ENOENT" ? `There is no program called “${where.command}”, or its folder is missing.` : `It could not start: ${error.message}`),
-		);
-		this.child.on("close", (code) => end(`The server stopped${code === null ? "" : ` with code ${code}`}.${this.complaint ? ` It said: ${this.complaint}` : ""}`));
-		this.child.stdin?.on("error", () => undefined);
-		this.child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
-			// Only the last line is kept, to say why it stopped.
-			this.complaint = chunk.trim().split("\n").at(-1)?.slice(0, 300) || this.complaint;
-		});
-		this.child.stdout?.setEncoding("utf8").on("data", (chunk: string) => {
-			this.buffer += chunk;
-			let newline = this.buffer.indexOf("\n");
-			while (newline !== -1) {
-				this.read(this.buffer.slice(0, newline));
-				this.buffer = this.buffer.slice(newline + 1);
-				newline = this.buffer.indexOf("\n");
-			}
-		});
-	}
-
-	private read(line: string): void {
-		let frame: Frame;
-		try {
-			frame = JSON.parse(line) as Frame;
-		} catch {
-			return;
-		}
-		if (frame.method) {
-			// The server asking something of us. Vision offers nothing but an answer to a ping.
-			if (frame.id !== undefined) {
-				this.write({ id: frame.id, ...(frame.method === "ping" ? { result: {} } : { error: { code: -32601, message: "Not supported" } }) });
-			} else this.heard(frame.method);
-			return;
-		}
-		if (typeof frame.id !== "number") return;
-		this.pending.get(frame.id)?.resolve(frame);
-		this.pending.delete(frame.id);
-	}
-
-	private write(frame: object): void {
-		this.child.stdin?.write(`${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n`);
-	}
-
-	request(method: string, params: unknown, timeout: number, signal?: AbortSignal): Promise<unknown> {
-		if (this.over) return Promise.reject(this.over);
-		const id = this.next++;
-		return new Promise<Frame>((resolve, reject) => {
-			const give = (why: string) => {
-				this.pending.delete(id);
-				this.write({ method: "notifications/cancelled", params: { requestId: id } });
-				reject(new Error(why));
-			};
-			const timer = setTimeout(() => give("The server did not answer in time."), timeout);
-			const abort = () => give("It was stopped.");
-			signal?.addEventListener("abort", abort, { once: true });
-			const done = () => {
-				clearTimeout(timer);
-				signal?.removeEventListener("abort", abort);
-			};
-			this.pending.set(id, {
-				resolve: (frame) => (done(), resolve(frame)),
-				reject: (error) => (done(), reject(error)),
-			});
-			this.write({ id, method, params });
-		}).then(answered);
-	}
-
-	async notify(method: string, params?: unknown): Promise<void> {
-		this.write({ method, params });
-	}
-
-	close(): void {
-		this.over ??= new Error("Closed.");
-		this.child.stdin?.end();
-		this.child.kill();
-	}
+export interface Options {
+	/** A program's working folder, given to it as its one root. */
+	root?: string;
+	protocol?: McpProtocolMode;
+	/** For a tool call, in milliseconds. */
+	timeout?: number;
 }
 
-class Http implements Transport {
-	private next = 1;
-	private session: string | undefined;
+export class Connection {
+	listing: Listing = { tools: [], resources: [], templates: [], prompts: [], offersResources: false };
+	private closing = false;
+	private over = false;
+	/** The lists being read again, and those that changed meanwhile. */
+	private reading = new Set<Kind>();
+	private again = new Set<Kind>();
 
-	constructor(private readonly where: Extract<Where, { url: string }>) {}
+	private constructor(
+		private readonly client: McpClient,
+		private readonly transport: McpTransport,
+		private readonly options: Options,
+		private readonly events: Events,
+	) {}
 
-	private async post(frame: object, timeout: number, signal?: AbortSignal): Promise<Response> {
-		let response: Response;
+	/** Starts or reaches a server, shakes hands and reads its lists. */
+	static async open(transport: () => McpTransport, options: Options, events: Events): Promise<Connection> {
 		try {
-			response = await fetch(this.where.url, {
-				method: "POST",
-				headers: {
-					"Content-Type": "application/json",
-					Accept: "application/json, text/event-stream",
-					"MCP-Protocol-Version": VERSION,
-					...(this.where.token ? { Authorization: `Bearer ${this.where.token}` } : {}),
-					...(this.session ? { "Mcp-Session-Id": this.session } : {}),
-				},
-				body: JSON.stringify({ jsonrpc: "2.0", ...frame }),
-				// A redirect would carry the token somewhere the file does not name.
-				redirect: "error",
-				signal: AbortSignal.any([AbortSignal.timeout(timeout), ...(signal ? [signal] : [])]),
-			});
-		} catch {
-			throw new Error("Couldn't reach the server. Check the address and your connection.");
-		}
-		if (response.status === 401 || response.status === 403) throw new Error("The server did not accept the token.");
-		if (response.status === 404 && this.session) throw new Error("The server ended the session. Press Reload in Settings.");
-		if (!response.ok) throw new Error(`The server answered ${response.status}.`);
-		this.session = response.headers.get("mcp-session-id") ?? this.session;
-		return response;
-	}
-
-	async request(method: string, params: unknown, timeout: number, signal?: AbortSignal): Promise<unknown> {
-		const id = this.next++;
-		const response = await this.post({ id, method, params }, timeout, signal);
-		if (!response.headers.get("content-type")?.includes("text/event-stream")) return answered((await response.json()) as Frame);
-		// A stream of events; the one with our id is the answer.
-		const reader = (response.body as ReadableStream<Uint8Array>).pipeThrough(new TextDecoderStream() as never).getReader();
-		let buffer = "";
-		try {
-			for (;;) {
-				const { value, done } = await reader.read();
-				buffer += done ? "\n\n" : (value as unknown as string).replace(/\r/g, "");
-				let end = buffer.indexOf("\n\n");
-				while (end !== -1) {
-					const data = buffer
-						.slice(0, end)
-						.split("\n")
-						.filter((line) => line.startsWith("data:"))
-						.map((line) => line.slice(5).trimStart())
-						.join("\n");
-					buffer = buffer.slice(end + 2);
-					end = buffer.indexOf("\n\n");
-					if (!data) continue;
-					const frame = JSON.parse(data) as Frame;
-					if (frame.id === id && !frame.method) return answered(frame);
-				}
-				if (done) throw new Error("The server closed without answering.");
-			}
-		} finally {
-			void reader.cancel().catch(() => undefined);
-		}
-	}
-
-	async notify(method: string, params?: unknown): Promise<void> {
-		const response = await this.post({ method, params }, START);
-		await response.body?.cancel();
-	}
-
-	close(): void {
-		if (!this.session) return;
-		const headers = { "Mcp-Session-Id": this.session, ...(this.where.token ? { Authorization: `Bearer ${this.where.token}` } : {}) };
-		this.session = undefined;
-		void fetch(this.where.url, { method: "DELETE", headers, redirect: "error", signal: AbortSignal.timeout(2_000) }).catch(() => undefined);
-	}
-}
-
-export class McpClient {
-	private constructor(private readonly transport: Transport) {}
-
-	/** Starts or reaches a server and shakes hands. `changed` and `ended` are only ever heard from a program. */
-	static async connect(where: Where, events: { changed(): void; ended(why: string): void }): Promise<McpClient> {
-		const transport =
-			"command" in where
-				? new Stdio(where, (method) => method === "notifications/tools/list_changed" && events.changed(), events.ended)
-				: new Http(where);
-		try {
-			await transport.request("initialize", { protocolVersion: VERSION, capabilities: {}, clientInfo: { name: "vision", version: "1" } }, START);
-			await transport.notify("notifications/initialized");
+			return await Connection.attempt(transport(), options, events);
 		} catch (error) {
-			transport.close();
+			// Some programs that speak only the newest revision exit when asked the old way: a new process may work.
+			if (!(error instanceof McpInitializeRejectedError) || options.protocol) throw error;
+			try {
+				return await Connection.attempt(transport(), { ...options, protocol: STATELESS_PROTOCOL_VERSION }, events);
+			} catch {
+				throw error;
+			}
+		}
+	}
+
+	private static async attempt(transport: McpTransport, options: Options, events: Events): Promise<Connection> {
+		const client = new McpClient({
+			name: "vision",
+			version: "1",
+			requestTimeoutMs: START,
+			...(options.protocol ? { protocol: options.protocol } : {}),
+			...(options.root ? { roots: [{ uri: pathToFileURL(options.root).href }], capabilities: { roots: {} } } : {}),
+		});
+		const connection = new Connection(client, transport, options, events);
+		// Before connecting, so a change the server announces at once is not missed.
+		for (const kind of KINDS) client.onNotification(`notifications/${kind}/list_changed`, () => void connection.reread(kind));
+		client.onError((error) => {
+			// The stream a server sends its notifications on is gone for good: connect afresh.
+			if (error.message.includes("could not be reopened")) connection.end("The server stopped answering.");
+		});
+		client.onClose(() => connection.end(connection.stopped()));
+		try {
+			await client.connect(transport);
+			for (const kind of KINDS) await connection.list(kind);
+			await connection.listen();
+		} catch (error) {
+			const said = connection.complaint();
+			await connection.close();
+			if (said && error instanceof McpConnectionClosedError) throw new Error(`The server stopped. It said: ${said}`);
 			throw error;
 		}
-		return new McpClient(transport);
+		return connection;
 	}
 
-	async tools(): Promise<McpTool[]> {
-		const all: McpTool[] = [];
+	/** The last line a program wrote to its error output: usually why it stopped. */
+	private complaint(): string {
+		if (!(this.transport instanceof StdioTransport)) return "";
+		return this.transport.stderr.trim().split("\n").at(-1)?.slice(0, 300) ?? "";
+	}
+
+	private stopped(): string {
+		const said = this.complaint();
+		return `The server stopped.${said ? ` It said: ${said}` : ""}`;
+	}
+
+	private end(why: string): void {
+		if (this.closing || this.over) return;
+		this.over = true;
+		this.events.ended(why);
+	}
+
+	private async list(kind: Kind): Promise<void> {
+		const offered = this.client.serverCapabilities?.[kind];
+		if (!offered) return;
+		if (kind === "tools") {
+			this.listing.tools = (await this.client.listTools()).filter((tool) => typeof tool.name === "string" && tool.name).slice(0, MOST);
+		} else if (kind === "resources") {
+			this.listing.offersResources = true;
+			this.listing.resources = (await orNothing(this.client.listResources())).slice(0, MOST);
+			this.listing.templates = (await orNothing(this.client.listResourceTemplates())).slice(0, MOST);
+		} else this.listing.prompts = (await orNothing(this.prompts())).slice(0, MOST);
+	}
+
+	/** The library has no call of its own for prompts, so the pages are followed here. */
+	private async prompts(): Promise<Prompt[]> {
+		const all: Prompt[] = [];
 		let cursor: string | undefined;
 		for (let page = 0; page < 20; page += 1) {
-			const found = (await this.transport.request("tools/list", cursor ? { cursor } : {}, START)) as { tools?: McpTool[]; nextCursor?: string };
-			all.push(...(found.tools ?? []));
+			const found = await this.client.request<{ prompts?: Prompt[]; nextCursor?: string }>("prompts/list", cursor ? { cursor } : {});
+			all.push(...(found.prompts ?? []).filter((prompt) => typeof prompt?.name === "string" && prompt.name));
 			cursor = found.nextCursor;
 			if (!cursor) break;
 		}
-		return all.filter((tool) => typeof tool.name === "string" && tool.name);
+		return all;
 	}
 
-	async run(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<McpResult> {
-		return (await this.transport.request("tools/call", { name, arguments: args }, RUN, signal)) as McpResult;
+	private async reread(kind: Kind): Promise<void> {
+		if (this.reading.has(kind)) {
+			this.again.add(kind);
+			return;
+		}
+		this.reading.add(kind);
+		try {
+			do {
+				this.again.delete(kind);
+				await this.list(kind);
+			} while (this.again.has(kind));
+			if (!this.closing) this.events.changed();
+		} catch {
+			// The old list stays; a server that is gone says so by closing.
+		} finally {
+			this.reading.delete(kind);
+		}
 	}
 
-	close(): void {
-		this.transport.close();
+	/** On the newest revision a server sends changes only over a stream that is asked for. */
+	private async listen(): Promise<void> {
+		if (this.client.protocolVersion !== STATELESS_PROTOCOL_VERSION) return;
+		const capabilities = this.client.serverCapabilities ?? {};
+		const filter = {
+			...(capabilities.tools?.listChanged ? { toolsListChanged: true } : {}),
+			...(capabilities.resources?.listChanged ? { resourcesListChanged: true } : {}),
+			...(capabilities.prompts?.listChanged ? { promptsListChanged: true } : {}),
+		};
+		if (Object.keys(filter).length === 0) return;
+		const subscription = await this.client.listen(filter);
+		subscription.closed.then(
+			() => this.end("The server ended the stream of changes."),
+			() => this.end("The server stopped answering."),
+		);
+	}
+
+	call(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<CallToolResult> {
+		// Asking for progress keeps a long call that reports it from timing out.
+		return this.client.callTool(name, args, { ...(signal ? { signal } : {}), timeoutMs: this.options.timeout ?? RUN, onProgress: () => undefined });
+	}
+
+	read(uri: string, signal?: AbortSignal): Promise<ReadResourceResult> {
+		return this.client.readResource(uri, { ...(signal ? { signal } : {}), timeoutMs: this.options.timeout ?? RUN });
+	}
+
+	async prompt(name: string, args: Record<string, string>, signal?: AbortSignal): Promise<PromptMessage[]> {
+		const found = await this.client.request<{ messages?: PromptMessage[] }>("prompts/get", { name, arguments: args }, { ...(signal ? { signal } : {}), timeoutMs: START });
+		return found.messages ?? [];
+	}
+
+	/** Ends it: a program's input is closed, then it and what it started are stopped. */
+	async close(): Promise<void> {
+		this.closing = true;
+		await this.client.close().catch(() => undefined);
 	}
 }
 
-/** A tool's answer as text. Pictures and sounds are named, not carried. */
-export function asText(result: McpResult): string {
-	const parts = (result.content ?? []).map((part) =>
-		part.type === "text" ? (part.text ?? "") : part.type === "resource" ? (part.resource?.text ?? `[${part.resource?.uri ?? "a resource"}]`) : part.type === "resource_link" ? `[${part.uri ?? "a link"}]` : `[${part.type}]`,
-	);
-	const text = parts.join("\n").trim();
-	if (text) return text;
-	return result.structuredContent === undefined ? "(it answered with nothing)" : JSON.stringify(result.structuredContent);
+const KINDS = ["tools", "resources", "prompts"] as const;
+type Kind = (typeof KINDS)[number];
+
+/** A server may declare a capability and not answer one of its lists. That costs the list, not the connection. */
+async function orNothing<T>(list: Promise<T[]>): Promise<T[]> {
+	try {
+		return await list;
+	} catch (error) {
+		if (error instanceof McpError) return [];
+		throw error;
+	}
+}
+
+/** Why something did not work, as a sentence the app can show. */
+export function explain(error: unknown, command?: string): string {
+	if (error instanceof McpAuthRequiredError || (error instanceof McpHttpError && error.status === 403)) return "The server did not accept the token.";
+	if (error instanceof McpSessionExpiredError) return "The server ended the session.";
+	if (error instanceof McpHttpError) return `The server answered ${error.status}.`;
+	if (error instanceof McpTimeoutError) return "The server did not answer in time.";
+	if (error instanceof McpAbortError) return "It was stopped.";
+	if (error instanceof McpConnectionClosedError) return "The server stopped.";
+	if (error instanceof McpError) return `The server said: ${error.message}`;
+	if (error instanceof Error && (error as NodeJS.ErrnoException).code === "ENOENT" && command) return `There is no program called “${command}”, or its folder is missing.`;
+	// `fetch` reports a network failure as a TypeError.
+	if (error instanceof TypeError) return "Couldn't reach the server. Check the address and your connection.";
+	return error instanceof Error ? error.message : String(error);
+}
+
+/** Trying again cannot help: what is wrong is in the entry, the program or the token. */
+export function permanent(error: unknown): boolean {
+	return error instanceof McpAuthRequiredError || (error instanceof McpHttpError && error.status === 403) || (error as NodeJS.ErrnoException)?.code === "ENOENT";
 }

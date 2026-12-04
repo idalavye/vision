@@ -48,8 +48,11 @@ const Approval = defineSignal({
 
 /** The longest answer a tool may give the model. */
 const MAX_ANSWER = 16_000;
+/** For a tool that cuts its own answer, such as one from an MCP server: a bound in case it did not. */
+const MAX_CONTENT = 24_000;
 /** How long a call waits to be allowed. */
 const PATIENCE = 30 * 60_000;
+const excerptWhole = (text: string) => (text.length > MAX_CONTENT ? `${text.slice(0, MAX_CONTENT - 1)}…` : text);
 const NOBODY = "This tool needs the engineer's OK, which can only be given in the chat. Nothing ran.";
 
 export class Calls {
@@ -64,6 +67,8 @@ export class Calls {
 	/** Marks calls made by this process. A call a restart cut off while it waited must not run on an old question. */
 	private readonly life = randomUUID();
 	private installed = "";
+	/** The extensions the tools are in: one for those without a namespace, and one for each namespace. */
+	private groups = new Set<string>();
 
 	constructor(free: string[]) {
 		for (const name of free) this.free.add(name);
@@ -152,37 +157,50 @@ export class Calls {
 	 * Puts the tools as they are now into the registry. The definitions only change when a name, description or schema
 	 * does; what runs is looked up at each call, so it is always today's code.
 	 */
-	install(registry: { install(extension: never): unknown }, tools: AssistantTool[]): void {
+	install(registry: { install(extension: never): unknown; uninstall(extension: never): unknown }, tools: AssistantTool[]): void {
 		this.tools = new Map(tools.map((tool) => [tool.name, tool]));
-		const shape = JSON.stringify(tools.map((tool) => [tool.name, tool.description, tool.parameters, tool.readOnly === true]));
+		const shape = JSON.stringify(tools.map((tool) => [tool.name, tool.description, tool.parameters, tool.readOnly === true, tool.namespace, tool.structuredSchema]));
 		if (shape === this.installed) return;
 		this.installed = shape;
-		registry.install(
-			defineExtension({
-				name: "vision.tools",
-				tools: tools.map((tool) =>
-					defineTool({
-						name: tool.name,
-						description: tool.description,
-						parameters: tool.parameters as never,
-						// Reading twice does no harm. Anything else cut off by a restart is reported, not repeated.
-						...(tool.readOnly === true || this.free.has(tool.name) ? { replay: "safe" as const } : {}),
-						execute: async (args: unknown, _api: unknown, context: Context) => {
-							const now = this.tools.get(tool.name);
-							const failed = (text: string) => ({ output: [{ type: "text" as const, text }], isError: true });
-							if (!now) return failed("That tool is gone.");
-							try {
-								const out = await now.run(args as Record<string, unknown>, context.abortSignal);
-								const { text, isError } = typeof out === "string" ? { text: out, isError: false } : out;
-								return { output: [{ type: "text" as const, text: excerpt(text, MAX_ANSWER) }], isError: isError === true };
-							} catch (error) {
-								return failed(message(error));
-							}
-						},
-					}),
-				),
-			}) as never,
-		);
+		const groups = new Map<string, AssistantTool[]>([["vision.tools", []]]);
+		for (const tool of tools) {
+			const name = tool.namespace ? `vision.tools.${tool.namespace.name}` : "vision.tools";
+			groups.set(name, [...(groups.get(name) ?? []), tool]);
+		}
+		for (const name of this.groups) if (!groups.has(name)) registry.uninstall({ name } as never);
+		this.groups = new Set(groups.keys());
+		for (const [name, group] of groups) {
+			const namespace = group[0]?.namespace;
+			registry.install(defineExtension({ name, ...(namespace ? { namespace } : {}), tools: group.map((tool) => this.define(tool)) }) as never);
+		}
+	}
+
+	private define(tool: AssistantTool) {
+		return defineTool({
+			name: tool.name,
+			description: tool.description,
+			parameters: tool.parameters as never,
+			...(tool.structuredSchema ? { structuredOutputSchema: tool.structuredSchema } : {}),
+			// Reading twice does no harm. Anything else cut off by a restart is reported, not repeated.
+			...(tool.readOnly === true || this.free.has(tool.name) ? { replay: "safe" as const } : {}),
+			execute: async (args: unknown, _api: unknown, context: Context) => {
+				const now = this.tools.get(tool.name);
+				const failed = (text: string) => ({ output: [{ type: "text" as const, text }], isError: true });
+				if (!now) return failed("That tool is gone.");
+				try {
+					const out = await now.run(args as Record<string, unknown>, context.abortSignal);
+					if (typeof out !== "string" && "content" in out) {
+						const output = out.content.map((part) => (part.type === "text" ? { type: "text" as const, text: excerptWhole(part.text) } : part));
+						const structured = tool.structuredSchema && out.structured !== undefined ? { structuredOutput: out.structured as never } : {};
+						return { output, isError: out.isError === true, ...structured };
+					}
+					const { text, isError } = typeof out === "string" ? { text: out, isError: false } : out;
+					return { output: [{ type: "text" as const, text: excerpt(text, MAX_ANSWER) }], isError: isError === true };
+				} catch (error) {
+					return failed(message(error));
+				}
+			},
+		});
 	}
 
 	/** A call is waiting for the engineer's press. */
