@@ -8,6 +8,8 @@ short `- ` line per change. `scripts/bump-version.mjs` turns Unreleased into the
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-05
+
 - The assistant can start a task when you ask, bound to its Jira issue or merge request.
 - MCP support now uses Pi's own client: resources, prompts (`/prompt` in the message box), pictures, long answers saved and read in parts, lists that follow the server, and reconnecting by itself.
 - Sign in to remote MCP servers with OAuth from Settings; tokens stay in the Keychain.
