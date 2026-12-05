@@ -228,6 +228,7 @@ enum Snapshotter {
         await loginItem(to: folder)
         await permissions(to: folder)
         await reviewKeys(model: model)
+        await reviewMany(to: folder, model: model)
         clock()
         await markdown(to: folder, model: model)
         await pieces(to: folder, model: model)

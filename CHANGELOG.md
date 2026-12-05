@@ -8,6 +8,8 @@ short `- ` line per change. `scripts/bump-version.mjs` turns Unreleased into the
 
 ## Unreleased
 
+- Changed: the merge request review page is compact, so more threads and more of a conversation fit on screen, and long diff lines scroll sideways.
+
 ## 0.4.0 - 2026-12-05
 
 - The assistant can start a task when you ask, bound to its Jira issue or merge request.

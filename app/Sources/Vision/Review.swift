@@ -117,6 +117,36 @@ struct MRReview: Codable, Hashable, Sendable {
 
 // MARK: - The screen
 
+/// The review page's own measures. It is set tighter than the rest of Vision, so that more threads and more of a
+/// conversation are in view at once; the shared theme stays as other pages have it.
+private enum Tight {
+    static let list: CGFloat = 280
+    /// Lines longer than this are tiring to read, however wide the window is.
+    static let reading: CGFloat = 720
+    static let gutter: CGFloat = 16
+    static let text: CGFloat = 13
+    /// Three lines of a reply to begin with, about ten before it scrolls.
+    static let editor: ClosedRange<CGFloat> = 52...180
+}
+
+/// ActionButtonStyle a size smaller, so that a thread's actions fit in one row.
+private struct ReviewButtonStyle: ButtonStyle {
+    var primary = false
+    var height: CGFloat = 26
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(primary ? P.onPrimary : P.text)
+            .fixedSize()
+            .padding(.horizontal, 10)
+            .frame(height: height)
+            .background(primary ? P.primary : P.bgSecondary, in: RoundedRectangle(cornerRadius: P.Radius.sm))
+            .overlay(RoundedRectangle(cornerRadius: P.Radius.sm).strokeBorder(primary ? .clear : P.border))
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
 /// A merge request's threads, one at a time and in order: what was said, the lines it is about, and the reply you are
 /// writing. Nothing reaches GitLab until you press a button for it.
 struct ReviewView: View {
@@ -124,12 +154,14 @@ struct ReviewView: View {
     @FocusState private var keys: Bool
     /// The window being typed in. A snapshot run, which never takes the keyboard, names its own.
     @MainActor static var keyboard: () -> NSWindow? = { NSApp.keyWindow }
+    /// Told where each thread row lands, for a snapshot run to count the rows that fit.
+    @MainActor static var rowPlaced: ((Int, CGRect) -> Void)?
 
     var body: some View {
         if let review = model.review {
             let index = review.threads.firstIndex { $0.id == model.reviewThread }
             HStack(spacing: 0) {
-                ThreadList(review: review).frame(width: 340)
+                ThreadList(review: review).frame(width: Tight.list)
                 Rectangle().fill(P.border).frame(width: 1)
                 if let index {
                     ThreadDetail(review: review, thread: review.threads[index], index: index)
@@ -190,18 +222,21 @@ private struct ThreadList: View {
                 if case .review(let task, _) = model.route {
                     Button("Back to \(task)") { Task { await model.open(task) } }.buttonStyle(QuietButtonStyle()).padding(.leading, -8)
                 }
-                Text(headline).font(.system(size: 18, weight: .semibold)).padding(.top, 6)
-                Text(Rich.text("!\(review.iid) \(review.title)", size: 12)).font(.vMeta).foregroundStyle(P.textSecondary).padding(.top, 4)
+                Text(headline).font(.system(size: 14, weight: .semibold)).padding(.top, 2)
+                Text(Rich.text("!\(review.iid) \(review.title)", size: 12)).font(.vMeta).foregroundStyle(P.textSecondary).padding(.top, 2)
                 Text(review.label).font(.vMeta).foregroundStyle(P.textSecondary)
-                VStack(spacing: 2) {
+                VStack(spacing: 1) {
                     ForEach(Array(review.threads.enumerated()), id: \.element.id) { index, thread in
                         ThreadRow(number: index + 1, thread: thread, selected: thread.id == model.reviewThread)
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { ReviewView.rowPlaced?(index, $0) }
                     }
                 }
-                .padding(.top, 14)
+                .padding(.top, 8)
+                // The rows reach closer to the edges than the heading, whose words line up with theirs.
+                .padding(.horizontal, -8)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 18)
+            .padding(.horizontal, Tight.gutter)
+            .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -223,27 +258,34 @@ private struct ThreadRow: View {
         Button {
             model.reviewThread = thread.id
         } label: {
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    IDChip(text: "\(number)")
+                    // As wide for 1 as for 12, so the dots stand in one column.
+                    IDChip(text: "\(number)").frame(minWidth: 24, alignment: .leading)
                     Circle().fill(thread.statusTint).frame(width: 6, height: 6)
                     Text(thread.statusLabel)
                         .font(.system(size: 12, weight: thread.status == "needs-reply" ? .semibold : .regular))
                         .foregroundStyle(thread.status == "set-aside" ? P.textSecondary : P.text)
-                    Spacer()
-                    if let at = thread.notes.last?.at, !at.isEmpty { Text(Rel.ago(at)).font(.vMeta).foregroundStyle(P.textSecondary) }
+                        .fixedSize()
+                    Spacer(minLength: 4)
+                    // Cut in the middle: both the folder and the file's name with its line tell threads apart.
+                    Text(thread.place).font(.vMono).lineLimit(1).truncationMode(.middle)
                 }
-                Text(thread.place).font(.vMono).lineLimit(1).truncationMode(.head)
-                Text(preview).font(.vMeta).foregroundStyle(P.textSecondary).lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(preview).font(.vMeta).foregroundStyle(P.textSecondary).lineLimit(1)
+                    Spacer(minLength: 0)
+                    if let at = thread.notes.last?.at, !at.isEmpty { Text(Rel.ago(at)).font(.vMeta).foregroundStyle(P.textSecondary).fixedSize() }
+                }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 9)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(selected || hovering ? P.primaryLight : .clear, in: RoundedRectangle(cornerRadius: P.Radius.md))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
+        .help(thread.place)
     }
 }
 
@@ -268,139 +310,200 @@ private struct ThreadDetail: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Text("Thread \(index + 1) of \(review.threads.count)").font(.system(size: 13, weight: .semibold))
+            HStack(spacing: 8) {
+                Text("Thread \(index + 1) of \(review.threads.count)").font(.system(size: 13, weight: .semibold)).fixedSize()
                 Text(thread.place).font(.vMono).lineLimit(1).truncationMode(.head)
                 Spacer()
-                Text("J and K to move").font(.vMeta).foregroundStyle(P.textSecondary)
-                Button("Previous") { model.stepThread(-1) }.buttonStyle(ActionButtonStyle()).disabled(index == 0)
-                Button("Next") { model.stepThread(1) }.buttonStyle(ActionButtonStyle()).disabled(index == review.threads.count - 1)
+                Button("Previous") { model.stepThread(-1) }.buttonStyle(ReviewButtonStyle(height: 24)).disabled(index == 0)
+                    .help("Previous thread (K)")
+                Button("Next") { model.stepThread(1) }.buttonStyle(ReviewButtonStyle(height: 24)).disabled(index == review.threads.count - 1)
+                    .help("Next thread (J)")
             }
-            .padding(.horizontal, 28)
-            .frame(height: 52)
+            .padding(.horizontal, Tight.gutter)
+            .frame(height: 36)
             Rectangle().fill(P.border).frame(height: 1)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 10) {
                     if !thread.hunk.isEmpty { Hunk(lines: thread.hunk) }
                     ForEach(thread.notes) { note in NoteView(note: note) }
                     reply
-                    noReply
                     if let problem = model.reviewProblem {
                         Text(problem).font(.vMeta).foregroundStyle(P.caution).textSelection(.enabled)
                     }
                 }
-                .frame(maxWidth: 760, alignment: .leading)
-                .padding(.horizontal, 28)
-                .padding(.vertical, 22)
+                .frame(maxWidth: Tight.reading, alignment: .leading)
+                .padding(.horizontal, Tight.gutter)
+                .padding(.vertical, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             Rectangle().fill(P.border).frame(height: 1)
-            HStack(spacing: 10) {
-                Text("Nothing goes to GitLab until you press a button for it.").font(.vMeta).foregroundStyle(P.textSecondary)
-                Spacer()
-                if let url = review.url.flatMap(URL.init(string:)) {
-                    Link("Open in GitLab", destination: url).font(.system(size: 12, weight: .semibold)).foregroundStyle(P.primary)
+            // The sentence and the buttons share a line where they can; in a narrow window the buttons go under it, so
+            // that the sentence is never cut or squeezed into a column.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    promise
+                    Spacer(minLength: 0)
+                    approval
                 }
-                if review.approved == true {
-                    HStack(spacing: 6) {
-                        Circle().fill(P.success).frame(width: 6, height: 6)
-                        Text("Approved by you").font(.system(size: 12, weight: .semibold))
+                VStack(alignment: .leading, spacing: 2) {
+                    promise
+                    HStack(spacing: 10) {
+                        Spacer(minLength: 0)
+                        approval
                     }
-                    Button("Revoke approval") { Task { await model.approveReview(revoke: true) } }.buttonStyle(QuietButtonStyle()).disabled(busy)
-                } else {
-                    Button("Approve") { Task { await model.approveReview() } }.buttonStyle(ActionButtonStyle()).disabled(busy)
                 }
             }
-            .padding(.horizontal, 28)
-            .frame(height: 52)
+            .padding(.horizontal, Tight.gutter)
+            .padding(.vertical, 4)
+            .frame(minHeight: 36)
         }
         .onAppear { text = saved }
         .onChange(of: thread.draft) { _, draft in text = draft?.text ?? "" }
         .onDisappear(perform: commit)
     }
 
+    private var promise: some View {
+        Text("Nothing goes to GitLab until you press a button for it.").font(.vMeta).foregroundStyle(P.textSecondary).fixedSize()
+    }
+
+    @ViewBuilder private var approval: some View {
+        if let url = review.url.flatMap(URL.init(string:)) {
+            Link(destination: url) { Text("Open in GitLab").fixedSize().frame(height: 26).contentShape(Rectangle()) }
+                .font(.system(size: 12, weight: .semibold)).foregroundStyle(P.primary)
+        }
+        if review.approved == true {
+            HStack(spacing: 6) {
+                Circle().fill(P.success).frame(width: 6, height: 6)
+                Text("Approved by you").font(.system(size: 12, weight: .semibold)).fixedSize()
+            }
+            Button("Revoke approval") { Task { await model.approveReview(revoke: true) } }.buttonStyle(QuietButtonStyle()).disabled(busy).fixedSize()
+        } else {
+            Button("Approve") { Task { await model.approveReview() } }.buttonStyle(ReviewButtonStyle()).disabled(busy)
+        }
+    }
+
     private var reply: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Text(thread.draft?.by == "vision" && text == saved ? "Drafted by Vision" : "Your reply").font(.system(size: 12, weight: .semibold))
                 Text(text.isEmpty ? "" : "· not sent").font(.vMeta).foregroundStyle(P.textSecondary)
                 Spacer()
                 if let busy = model.reviewBusy { Text(busy).font(.vMeta).foregroundStyle(P.textSecondary) }
             }
-            TextEditor(text: $text)
-                .font(.system(size: 14))
-                .lineSpacing(3)
-                .scrollContentBackground(.hidden)
-                .frame(minHeight: 84)
-                .padding(8)
-                .background(P.bg, in: RoundedRectangle(cornerRadius: P.Radius.sm))
-                .overlay(RoundedRectangle(cornerRadius: P.Radius.sm).strokeBorder(P.border))
-                .overlay(alignment: .topLeading) {
-                    if text.isEmpty {
-                        Text("Write a reply, or let Vision draft one").font(.system(size: 14)).foregroundStyle(P.textSecondary).padding(.horizontal, 13).padding(.vertical, 8).allowsHitTesting(false)
-                    }
-                }
+            editor
             if revising {
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     TextField("What should change?", text: $instruction)
-                        .textFieldStyle(.plain).font(.vBody).padding(.horizontal, 10).frame(height: 30)
+                        .textFieldStyle(.plain).font(.vBody).padding(.horizontal, 8).frame(height: 26)
                         .background(P.bg, in: RoundedRectangle(cornerRadius: P.Radius.sm))
                         .overlay(RoundedRectangle(cornerRadius: P.Radius.sm).strokeBorder(P.border))
                         .onSubmit(revise)
-                    Button("Revise", action: revise).buttonStyle(ActionButtonStyle()).disabled(busy)
+                    Button("Revise", action: revise).buttonStyle(ReviewButtonStyle()).disabled(busy)
                 }
             }
-            HStack(spacing: 8) {
-                Button("Send to GitLab") {
-                    let value = text
-                    Task { await model.sendReply(thread: thread, text: value) }
+            // One row where it fits; where it does not, "no reply needed" goes under the reply's own buttons.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    replyActions
+                    noReply.padding(.leading, 8)
+                    Spacer(minLength: 8)
+                    resolve
                 }
-                .buttonStyle(ActionButtonStyle(primary: true))
-                .disabled(busy || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .opacity(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.45 : 1)
-                if text.isEmpty {
-                    Button("Draft with Vision") { Task { await model.draftReply(thread: thread, current: "", instruction: nil) } }
-                        .buttonStyle(ActionButtonStyle()).disabled(busy)
-                } else {
-                    Button("Ask for a revision") { revising.toggle() }.buttonStyle(ActionButtonStyle()).disabled(busy)
-                    Button("Discard") {
-                        text = ""
-                        Task { await model.saveDraft(thread: thread.id, text: "", by: "you") }
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        replyActions
+                        Spacer(minLength: 8)
+                        resolve
                     }
-                    .buttonStyle(QuietButtonStyle())
-                }
-                Spacer()
-                if thread.resolvable {
-                    Button(thread.resolved ? "Reopen thread" : "Resolve thread") {
-                        Task { await model.setResolved(thread: thread, resolved: !thread.resolved) }
-                    }
-                    .buttonStyle(QuietButtonStyle())
-                    .disabled(busy)
+                    noReply
                 }
             }
         }
-        .padding(14)
+        .padding(10)
         .background(P.bgSecondary, in: RoundedRectangle(cornerRadius: P.Radius.base))
         .overlay(RoundedRectangle(cornerRadius: P.Radius.base).strokeBorder(P.border))
+    }
+
+    /// A TextEditor takes whatever height it is offered, so a hidden copy of the words sizes it: three lines to begin
+    /// with, then as tall as the text, up to a limit past which it scrolls.
+    private var editor: some View {
+        // The space gives a line the cursor has just started its height.
+        Text(text + " ")
+            .font(.system(size: Tight.text))
+            .lineSpacing(2)
+            // The room a TextEditor keeps at each side of its words, so both wrap at the same places.
+            .padding(.horizontal, 5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(minHeight: Tight.editor.lowerBound, maxHeight: Tight.editor.upperBound, alignment: .top)
+            .hidden()
+            .overlay {
+                TextEditor(text: $text)
+                    .font(.system(size: Tight.text))
+                    .lineSpacing(2)
+                    .scrollContentBackground(.hidden)
+            }
+            .padding(6)
+            .background(P.bg, in: RoundedRectangle(cornerRadius: P.Radius.sm))
+            .overlay(RoundedRectangle(cornerRadius: P.Radius.sm).strokeBorder(P.border))
+            .overlay(alignment: .topLeading) {
+                if text.isEmpty {
+                    Text("Write a reply, or let Vision draft one").font(.system(size: Tight.text)).foregroundStyle(P.textSecondary).padding(.horizontal, 11).padding(.vertical, 6).allowsHitTesting(false)
+                }
+            }
+    }
+
+    @ViewBuilder private var replyActions: some View {
+        Button("Send to GitLab") {
+            let value = text
+            Task { await model.sendReply(thread: thread, text: value) }
+        }
+        .buttonStyle(ReviewButtonStyle(primary: true))
+        .disabled(busy || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        .opacity(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.45 : 1)
+        if text.isEmpty {
+            Button("Draft with Vision") { Task { await model.draftReply(thread: thread, current: "", instruction: nil) } }
+                .buttonStyle(ReviewButtonStyle()).disabled(busy)
+        } else {
+            Button("Ask for a revision") { revising.toggle() }.buttonStyle(ReviewButtonStyle()).disabled(busy)
+            Button("Discard") {
+                text = ""
+                Task { await model.saveDraft(thread: thread.id, text: "", by: "you") }
+            }
+            .buttonStyle(QuietButtonStyle())
+            .fixedSize()
+        }
+    }
+
+    @ViewBuilder private var resolve: some View {
+        if thread.resolvable {
+            Button(thread.resolved ? "Reopen thread" : "Resolve thread") {
+                Task { await model.setResolved(thread: thread, resolved: !thread.resolved) }
+            }
+            .buttonStyle(QuietButtonStyle())
+            .disabled(busy)
+            .fixedSize()
+        }
     }
 
     /// For a thread that asks nothing of you: set it aside, here only or with a reaction on GitLab.
     @ViewBuilder private var noReply: some View {
         if thread.awaitsReply {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Button("No reply needed") { Task { await model.setAside(thread: thread) } }
-                    .buttonStyle(ActionButtonStyle()).disabled(busy)
+                    .buttonStyle(ReviewButtonStyle()).disabled(busy)
+                    .help("Set aside in Vision only (N)")
                 Button("Send 👍 to GitLab") { Task { await model.thumbsUp(thread: thread) } }
-                    .buttonStyle(ActionButtonStyle()).disabled(busy)
-                Text("N for no reply needed. 👍 also sets it aside.").font(.vMeta).foregroundStyle(P.textSecondary)
+                    .buttonStyle(ReviewButtonStyle()).disabled(busy)
+                    .help("👍 also sets the thread aside")
             }
         } else if thread.status == "set-aside" {
-            HStack(spacing: 8) {
-                Text("You said this needs no reply.").font(.vMeta).foregroundStyle(P.textSecondary)
+            HStack(spacing: 6) {
+                Text("You said this needs no reply.").font(.vMeta).foregroundStyle(P.textSecondary).fixedSize()
                 Button("Needs a reply after all") { Task { await model.setAside(thread: thread, aside: false) } }
-                    .buttonStyle(ActionButtonStyle()).disabled(busy)
+                    .buttonStyle(ReviewButtonStyle()).disabled(busy)
             }
         }
     }
@@ -419,43 +522,53 @@ private struct ThreadDetail: View {
 private struct Hunk: View {
     let lines: [HunkLine]
     var body: some View {
+        // Long lines scroll sideways rather than wrap, so a hunk is only as tall as it has lines.
+        ViewThatFits(in: .horizontal) {
+            rows
+            ScrollView(.horizontal) { rows.fixedSize(horizontal: true, vertical: false) }
+        }
+        .padding(.vertical, 3)
+        .background(P.bgSecondary, in: RoundedRectangle(cornerRadius: P.Radius.md))
+        .clipShape(RoundedRectangle(cornerRadius: P.Radius.md))
+        .overlay(RoundedRectangle(cornerRadius: P.Radius.md).strokeBorder(P.border))
+    }
+
+    private var rows: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                HStack(alignment: .top, spacing: 8) {
-                    Text(line.n.map(String.init) ?? "").foregroundStyle(P.textSecondary).frame(width: 34, alignment: .trailing)
+                HStack(alignment: .top, spacing: 6) {
+                    Text(line.n.map(String.init) ?? "").foregroundStyle(P.textSecondary).frame(width: 30, alignment: .trailing)
                     Text(line.sign == " " ? " " : line.sign).foregroundStyle(P.textSecondary)
                     Text(line.text).textSelection(.enabled)
                     Spacer(minLength: 0)
                 }
-                .font(.system(size: 12, design: .monospaced))
-                .padding(.vertical, 3)
-                .padding(.horizontal, 8)
+                .font(.system(size: 11, design: .monospaced))
+                .padding(.vertical, 1)
+                .padding(.horizontal, 6)
                 .background(line.sign == "+" ? P.success.opacity(0.14) : line.sign == "-" ? P.caution.opacity(0.14) : .clear)
             }
         }
-        .padding(.vertical, 4)
-        .background(P.bgSecondary, in: RoundedRectangle(cornerRadius: P.Radius.md))
-        .clipShape(RoundedRectangle(cornerRadius: P.Radius.md))
-        .overlay(RoundedRectangle(cornerRadius: P.Radius.md).strokeBorder(P.border))
     }
 }
 
 private struct NoteView: View {
     let note: MRNote
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: 8) {
             Text(note.mine ? "You" : String(note.who.prefix(1)).uppercased())
-                .font(.system(size: 10, weight: .bold))
+                .font(.system(size: note.mine ? 8 : 9, weight: .bold))
                 .foregroundStyle(note.mine ? P.onPrimary : P.text)
-                .frame(width: 28, height: 28)
+                .frame(width: 20, height: 20)
                 .background(note.mine ? P.primary : P.bgHover, in: Circle())
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
-                    Text(note.who).font(.system(size: 13, weight: .semibold))
+                    Text(note.who).font(.system(size: 12, weight: .semibold))
                     if !note.at.isEmpty { Text("· \(Rel.ago(note.at))").font(.vMeta).foregroundStyle(P.textSecondary) }
                 }
-                MarkdownText(source: note.body)
+                MarkdownText(source: note.body, size: Tight.text, lineSpacing: 2)
             }
+            // The name's line is as tall as the avatar is round, and sits level with it.
+            .padding(.top, 2)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
