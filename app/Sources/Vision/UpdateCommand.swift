@@ -1,7 +1,7 @@
 import Foundation
 
-/// `Vision --updates-test <server> --current X.Y.Z [--skipped X.Y.Z] [--download <folder>]` runs one check, and with
-/// --download one download, against a stand-in server on this computer, prints what came of it as one JSON line and
+/// `Vision --updates-test <server> --current X.Y.Z [--skipped X.Y.Z] [--download <folder> [--zip]]` runs one check, and
+/// with --download one download (the disk image, or with --zip the app that "Install and relaunch" would fetch), against a stand-in server on this computer, prints what came of it as one JSON line and
 /// quits before the app starts. scripts/tests/updates.test.mjs drives it. It reads and writes no settings, and it
 /// refuses any server that is not on 127.0.0.1.
 enum UpdateCommand {
@@ -18,6 +18,7 @@ enum UpdateCommand {
         }
         let skipped = value("--skipped")
         let folder = value("--download").map { URL(fileURLWithPath: $0) }
+        let zip = arguments.contains("--zip")
         Task.detached {
             let source = UpdateSource(api: server)
             var report: [String: String] = [:]
@@ -26,7 +27,10 @@ enum UpdateCommand {
                     report = ["outcome": release.version == skipped ? "skipped" : "update", "version": release.version, "notes": release.notes]
                     if let folder {
                         do {
-                            report["file"] = try await source.download(release, into: folder) { _ in }.path
+                            let file = zip
+                                ? try await source.downloadZip(release, into: folder) { _ in }
+                                : try await source.download(release, into: folder) { _ in }
+                            report["file"] = file.path
                         } catch {
                             report["error"] = error.localizedDescription
                         }

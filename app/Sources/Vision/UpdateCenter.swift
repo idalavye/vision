@@ -16,6 +16,26 @@ final class UpdateCenter {
         case failed(String)
     }
 
+    /// Where "Install and relaunch" has got to.
+    enum Install: Equatable {
+        case idle
+        case downloading(Double)
+        case checking
+        /// Downloaded and checked, and not installed yet.
+        case ready
+        /// Checked, but quitting now would cut something off: the sentences say what.
+        case asks([String])
+        case installing
+        case failed(String)
+
+        var underway: Bool {
+            switch self {
+            case .downloading, .checking, .installing: true
+            default: false
+            }
+        }
+    }
+
     enum Sheet: Identifiable, Equatable {
         case update
         case whatsNew(title: String, sections: [ChangelogSection])
@@ -51,12 +71,22 @@ final class UpdateCenter {
     /// What the last check said, in one sentence. Shown in Settings only.
     var result: String?
     var download = Download.idle
+    var install = Install.idle
+    /// Why this copy of Vision cannot replace itself, when it cannot.
+    var obstacle: String?
     var sheet: Sheet?
     /// "What's new" waiting for a window to show it in.
     @ObservationIgnored var news: Sheet?
 
     @ObservationIgnored private var schedule: Task<Void, Never>?
     @ObservationIgnored private var fetching: Task<Void, Never>?
+    @ObservationIgnored private var installingTask: Task<Void, Never>?
+    @ObservationIgnored private(set) var staged: StagedUpdate?
+
+    // What installing does outside this object. A test puts stand-ins here.
+    @ObservationIgnored var installer = Installer(downloads: Settings.folder.appendingPathComponent("updates"))
+    @ObservationIgnored var inFlight: @MainActor () async -> [String] = { await AppModel.shared.workInFlight() }
+    @ObservationIgnored var restart: @MainActor (Installer, StagedUpdate) throws -> Void = UpdateCenter.quitAndSwap
 
     init() {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
@@ -84,6 +114,10 @@ final class UpdateCenter {
         news = Self.whatsNew(running: running, seen: Settings.string("updates.lastSeen").flatMap(SemVer.init), firstLaunch: !Settings.flag("onboarded"), changelog: Changelog.bundled())
         // With nothing to show there is nothing to wait for.
         if news == nil { remember(running) }
+        lookForObstacle()
+        reportUnfinishedInstall(running: running)
+        let installer = installer
+        Task.detached(priority: .utility) { installer.removeLeftovers(running: running) }
         schedule = Task { [weak self] in
             try? await Task.sleep(for: Self.afterLaunch)
             while !Task.isCancelled {
@@ -106,6 +140,18 @@ final class UpdateCenter {
             Settings.set(nil, for: "updates.found")
             result = nil
         }
+    }
+
+    /// An install was started and this is not the version it was for: say so, once.
+    func reportUnfinishedInstall(running: SemVer) {
+        guard let wanted = Settings.string("updates.installing") else { return }
+        Settings.set(nil, for: "updates.installing")
+        guard let version = SemVer(wanted), version > running else { return }
+        let sentence = "Vision \(wanted) was not installed; you still have \(running)."
+        say(sentence)
+        guard available != nil else { return }
+        install = .failed(sentence)
+        news = .update
     }
 
     // MARK: - What's new
@@ -177,7 +223,10 @@ final class UpdateCenter {
     }
 
     private func found(_ release: Release?) {
-        if release?.version != available?.version { cancelDownload() }
+        if release?.version != available?.version {
+            cancelDownload()
+            cancelInstall()
+        }
         available = release
         Settings.set(release.flatMap { try? JSONEncoder().encode($0) }.map { String(decoding: $0, as: UTF8.self) }, for: "updates.found")
         say(release.map { "Vision \($0.version) is available." + ($0.version == skipped ? " You chose to skip it." : "") } ?? "Vision is up to date.")
@@ -197,7 +246,7 @@ final class UpdateCenter {
         let app = AppModel.shared
         guard app.onboarded, Self.announces(release.version, notified: Settings.string("updates.notified"), notificationsOn: app.notificationsOn) else { return }
         guard await SystemNotifications.ask() == .allowed else { return }
-        await SystemNotifications.post(Notice(title: "Vision \(release.version) is available", subtitle: "", body: "Open Vision to see what's new and download it.", update: release.version))
+        await SystemNotifications.post(Notice(title: "Vision \(release.version) is available", subtitle: "", body: "Open Vision to see what's new and install it.", update: release.version))
         Settings.set(release.version, for: "updates.notified")
     }
 
@@ -205,6 +254,7 @@ final class UpdateCenter {
 
     func show() {
         guard available != nil else { return }
+        lookForObstacle()
         sheet = .update
     }
 
@@ -222,15 +272,17 @@ final class UpdateCenter {
     func skip() {
         guard let release = available else { return }
         cancelDownload()
+        cancelInstall()
         skipped = release.version
         Settings.set(release.version, for: "updates.skipped")
         say("Vision \(release.version) is available. You chose to skip it.")
         sheet = nil
     }
 
-    /// Only the Download button calls this.
+    /// The disk image: for when Vision cannot put the new version in place itself. Only the buttons call this.
     func startDownload() {
         guard let release = available, fetching == nil else { return }
+        cancelInstall()
         guard let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first else { return }
         download = .running(0)
         fetching = Task { [weak self] in
@@ -257,5 +309,163 @@ final class UpdateCenter {
         fetching?.cancel()
         fetching = nil
         download = .idle
+    }
+
+    // MARK: - Install and relaunch
+
+    func lookForObstacle() {
+        obstacle = Installer.obstacle(for: installer.target) ?? (SignatureCheck.runningTeam() == nil ? UpdateFailure.unsigned.sentence : nil)
+    }
+
+    /// Whether the sheet's main button installs, or only the disk image is on offer.
+    var canInstall: Bool { available?.zip != nil && obstacle == nil }
+
+    /// Downloads, checks and, with nothing in the way, restarts into the new version. What was downloaded and checked
+    /// before is used again.
+    func installAndRelaunch() {
+        guard canInstall, let release = available, installingTask == nil, install != .installing,
+              let running = current.flatMap(SemVer.init) else { return }
+        cancelDownload()
+        let installer = installer
+        install = staged?.version == release.version ? .checking : .downloading(0)
+        installingTask = Task { [weak self] in
+            var zip: URL?
+            do {
+                guard let self else { return }
+                if let staged = self.staged, staged.version == release.version, FileManager.default.fileExists(atPath: staged.app.path) {
+                    try await Task.detached { try installer.verify(staged, running: running) }.value
+                } else {
+                    self.discardStaged()
+                    self.install = .downloading(0)
+                    let progress: @Sendable (Double) -> Void = { value in
+                        Task { @MainActor in
+                            guard case .downloading(let last) = self.install else { return }
+                            self.install = .downloading(max(last, value))
+                        }
+                    }
+                    let file = try await installer.source.downloadZip(release, into: installer.downloads, progress: progress)
+                    zip = file
+                    try Task.checkCancellation()
+                    self.install = .checking
+                    let staged = try await Task.detached { try installer.stage(file, version: release.version, running: running) }.value
+                    // Cancelled while it was being unpacked.
+                    guard !Task.isCancelled else { return Self.remove(staged) }
+                    self.staged = staged
+                }
+                let busy = await self.inFlight()
+                guard !Task.isCancelled else { return }
+                self.installingTask = nil
+                // With the sheet closed meanwhile, nothing restarts behind your back.
+                if self.sheet != .update {
+                    self.install = .ready
+                } else if busy.isEmpty {
+                    self.swap()
+                } else {
+                    self.install = .asks(busy)
+                }
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                self.installingTask = nil
+                self.discardStaged()
+                // Refused after the checksum matched: fetch it anew next time.
+                if let zip { try? FileManager.default.removeItem(at: zip) }
+                self.install = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    /// "Install now", after being told what quitting would cut off. The app is checked once more first.
+    func installNow() {
+        guard case .asks = install, let staged, installingTask == nil, let running = current.flatMap(SemVer.init) else { return }
+        let installer = installer
+        install = .checking
+        installingTask = Task { [weak self] in
+            do {
+                try await Task.detached { try installer.verify(staged, running: running) }.value
+                guard !Task.isCancelled else { return }
+                self?.installingTask = nil
+                self?.swap()
+            } catch {
+                guard !Task.isCancelled else { return }
+                self?.installingTask = nil
+                self?.discardStaged()
+                self?.install = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    /// "Later": what was downloaded and checked waits for the next press.
+    func installLater() {
+        if case .asks = install { install = .ready }
+        sheet = nil
+    }
+
+    func cancelInstall() {
+        guard install != .installing else { return }
+        installingTask?.cancel()
+        installingTask = nil
+        discardStaged()
+        install = .idle
+    }
+
+    private func discardStaged() {
+        if let staged { Self.remove(staged) }
+        staged = nil
+    }
+
+    private static func remove(_ staged: StagedUpdate) { try? FileManager.default.removeItem(at: staged.folder) }
+
+    private func swap() {
+        guard let staged else { return }
+        install = .installing
+        // Read on the next launch: it says whether this worked.
+        Settings.set(staged.version, for: "updates.installing")
+        do {
+            try restart(installer, staged)
+        } catch {
+            installFailed(error.localizedDescription)
+        }
+    }
+
+    private func installFailed(_ sentence: String) {
+        Settings.set(nil, for: "updates.installing")
+        discardStaged()
+        install = .failed(sentence)
+    }
+
+    /// Starts the swap script and quits the ordinary way, which closes the core's input and so stops it.
+    static func quitAndSwap(_ installer: Installer, _ staged: StagedUpdate) throws {
+        try installer.startSwap(staged, appPID: getpid(), corePID: AppModel.shared.core?.processID ?? 0)
+        // A sheet would otherwise hold the quit back.
+        for window in NSApp.windows { window.preventsApplicationTerminationWhenModal = false }
+        Task { @MainActor in
+            NSApp.terminate(nil)
+            // Still here after the script has given up waiting.
+            try? await Task.sleep(for: .seconds(70))
+            UpdateCenter.shared.installFailed(UpdateFailure.didNotQuit.sentence)
+        }
+    }
+}
+
+extension AppModel {
+    /// What quitting now would cut off or throw away, a sentence each. Empty when nothing would be lost.
+    func workInFlight() async -> [String] {
+        var found: [String] = []
+        if chat.contains(where: \.pending) || questionsUnderway > 0 { found.append("The assistant is still answering.") }
+        if reviewBusy != nil { found.append("A review reply is still being drafted or sent.") }
+        var testing = false
+        var running = false
+        if let core {
+            for task in tasks {
+                // A core without the extension has no pieces.
+                guard let split: TaskPieces = try? await core.call("delegation.get", ["taskId": .string(task.id)]) else { continue }
+                testing = testing || split.pieces.contains { $0.test?.state == "running" }
+                running = running || split.pieces.contains { $0.state == "running" }
+            }
+        }
+        if testing { found.append("Tests are running after a merge. Quitting stops them.") }
+        if running { found.append("A piece of a task is running. Vision watches it again after the restart.") }
+        if Unsent.any { found.append("You have typed something that is not sent or saved. It would be lost.") }
+        return found
     }
 }

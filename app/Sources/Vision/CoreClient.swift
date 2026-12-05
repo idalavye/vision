@@ -72,6 +72,9 @@ final class CoreClient: @unchecked Sendable {
         try process.run()
     }
 
+    /// For the updater, which waits for the core to be gone before the new Vision starts one.
+    var processID: Int32 { process.isRunning ? process.processIdentifier : 0 }
+
     deinit {
         try? input.close()
         if process.isRunning { process.terminate() }

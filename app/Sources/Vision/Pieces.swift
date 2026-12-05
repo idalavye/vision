@@ -291,6 +291,7 @@ private struct PieceForm: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             PieceField(prompt: "Title", text: $title)
+                .holdsUnsent(!(title + brief).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             ZStack(alignment: .topLeading) {
                 if brief.isEmpty {
                     Text("Brief: what to do, where, and what done looks like. The session sees only this and the titles.")

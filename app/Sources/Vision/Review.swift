@@ -333,6 +333,7 @@ private struct ThreadDetail: View {
                 .font(.system(size: 14))
                 .lineSpacing(3)
                 .scrollContentBackground(.hidden)
+                .holdsUnsent(text != saved)
                 .frame(minHeight: 84)
                 .padding(8)
                 .background(P.bg, in: RoundedRectangle(cornerRadius: P.Radius.sm))
@@ -349,6 +350,7 @@ private struct ThreadDetail: View {
                         .background(P.bg, in: RoundedRectangle(cornerRadius: P.Radius.sm))
                         .overlay(RoundedRectangle(cornerRadius: P.Radius.sm).strokeBorder(P.border))
                         .onSubmit(revise)
+                        .holdsUnsent(!instruction.trimmingCharacters(in: .whitespaces).isEmpty)
                     Button("Revise", action: revise).buttonStyle(ActionButtonStyle()).disabled(busy)
                 }
             }

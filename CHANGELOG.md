@@ -8,6 +8,10 @@ short `- ` line per change. `scripts/bump-version.mjs` turns Unreleased into the
 
 ## Unreleased
 
+- Updating is one click: "Install and relaunch" downloads the new version, checks its signature and notarization, puts it in place and opens it again. No disk image and no dragging.
+- Vision asks before it restarts while the assistant is answering, a piece is running or something you typed is not sent.
+- Where Vision cannot replace itself, such as when it runs from the disk image, it says why and offers the disk image as before.
+
 ## 0.4.0 - 2026-12-05
 
 - The assistant can start a task when you ask, bound to its Jira issue or merge request.

@@ -12,9 +12,11 @@ extension Snapshotter {
             notes: "- Jira: see the status and comments of the issues your tasks bind.\n- Unread marks on tasks and a count on the Dock icon.\n- Start a task with Command-N.",
             dmgName: "Vision-0.2.0-arm64.dmg",
             dmg: URL(string: "https://github.com/idalavye/vision/releases/download/v0.2.0/Vision-0.2.0-arm64.dmg")!,
-            sums: URL(string: "https://github.com/idalavye/vision/releases/download/v0.2.0/SHA256SUMS.txt")!
+            sums: URL(string: "https://github.com/idalavye/vision/releases/download/v0.2.0/SHA256SUMS.txt")!,
+            zip: URL(string: "https://github.com/idalavye/vision/releases/download/v0.2.0/Vision-0.2.0-arm64.zip")!
         )
         checkUpdateRules(center, release)
+        await checkInstalling(center, model)
 
         center.current = "0.1.2"
         let news = Changelog.bundled()
@@ -48,9 +50,26 @@ extension Snapshotter {
             }
             model.route = .home
 
-            // A sheet is a window of its own, so each is drawn alone.
+            // A sheet is a window of its own, so each is drawn alone. First "Install and relaunch" on its way.
+            center.obstacle = nil
+            center.download = .idle
+            let installing: [(String, UpdateCenter.Install)] = [
+                ("sheet", .idle), ("install-downloading", .downloading(0.42)), ("install-checking", .checking), ("install-ready", .ready),
+                ("install-asks", .asks(["The assistant is still answering.", "You have typed something that is not sent or saved. It would be lost."])),
+                ("install-failed", .failed(UpdateFailure.otherDeveloper.sentence)),
+            ]
+            for (name, state) in installing {
+                center.install = state
+                await picture(UpdateSheet().environment(center), appearance, folder.appendingPathComponent("update-\(name)-\(suffix).png"))
+            }
+            center.install = .idle
+
+            // Then the disk image: where Vision cannot replace itself, and what asking for it looks like.
+            center.obstacle = Installer.obstacle(for: URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app"))
+            await picture(UpdateSheet().environment(center), appearance, folder.appendingPathComponent("update-cannot-install-\(suffix).png"))
+            center.obstacle = nil
             let states: [(String, UpdateCenter.Download)] = [
-                ("sheet", .idle), ("downloading", .running(0.42)), ("downloaded", .done(folder.appendingPathComponent(release.dmgName))),
+                ("downloading", .running(0.42)), ("downloaded", .done(folder.appendingPathComponent(release.dmgName))),
                 ("mismatch", .failed(UpdateFailure.mismatch.sentence)),
             ]
             for (name, state) in states {
