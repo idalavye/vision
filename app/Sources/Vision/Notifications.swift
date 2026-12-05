@@ -141,11 +141,15 @@ struct Notice: Equatable, Sendable {
     /// More tasks than this with news at once become one notification.
     static let mostTasks = 3
 
-    static func make(for events: [FlowEvent], titles: [String: String]) -> [Notice] {
+    /// `keys` is what each task is called, by id; the id stands in for one that is missing.
+    static func make(for events: [FlowEvent], titles: [String: String], keys: [String: String] = [:]) -> [Notice] {
         let byTask = Dictionary(grouping: events.filter { $0.taskId != nil }) { $0.taskId ?? "" }
         // In the order their latest news arrived.
         let tasks = byTask.keys.sorted { (byTask[$0]?.last?.id ?? 0) < (byTask[$1]?.last?.id ?? 0) }
-        func name(_ task: String) -> String { titles[task].map { "\(task) · \($0)" } ?? task }
+        func name(_ task: String) -> String {
+            let key = keys[task] ?? task
+            return titles[task].map { "\(key) · \($0)" } ?? key
+        }
         if tasks.count > mostTasks {
             let total = tasks.reduce(0) { $0 + (byTask[$1]?.count ?? 0) }
             return [Notice(title: "\(total) new on \(tasks.count) tasks", subtitle: sources(events), body: tasks.reversed().map(name).joined(separator: "\n"))]
@@ -278,7 +282,8 @@ extension AppModel {
         let titles = Dictionary(tasks.map { ($0.id, $0.title) }) { first, _ in first }
         // One may have been deleted while macOS was being asked.
         let kept = news.filter { !deletedTasks.contains($0.taskId ?? "") }
-        for notice in Notice.make(for: kept, titles: titles) { await SystemNotifications.post(notice) }
+        let keys = Dictionary(tasks.map { ($0.id, $0.key) }) { first, _ in first }
+        for notice in Notice.make(for: kept, titles: titles, keys: keys) { await SystemNotifications.post(notice) }
     }
 
     func checkNotificationPermission() async {

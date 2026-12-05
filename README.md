@@ -19,8 +19,8 @@
 Review a merge request thread by thread: the lines, what was said, a reply you write or let Vision draft, and a Send
 button that is the only thing that posts.
 
-A **task** is the core item: it has a unique id (`T-14`) and binds a Jira issue, GitLab merge requests, Slack threads
-and coding-agent sessions. Events on anything bound flow into the task, in order. Vision drafts; nothing is sent until
+A **task** is the core item: it goes by its Jira key (`SAS-5555`), or by an id like `T-14` without one, and binds a
+Jira issue, GitLab merge requests, Slack threads and coding-agent sessions. Events on anything bound flow into the task, in order. Vision drafts; nothing is sent until
 you send it.
 
 ![A task's flow: what is bound to it, and every event in order](docs/images/task.png)

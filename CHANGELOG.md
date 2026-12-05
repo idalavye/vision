@@ -8,6 +8,9 @@ short `- ` line per change. `scripts/bump-version.mjs` turns Unreleased into the
 
 ## Unreleased
 
+- Give a task its Jira key, when you create it or on its page, and it goes by that key instead of `T-9` everywhere.
+- Type the key wherever an id works, including with the assistant. Nothing is sent to Jira.
+
 ## 0.4.0 - 2026-12-05
 
 - The assistant can start a task when you ask, bound to its Jira issue or merge request.

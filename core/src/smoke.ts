@@ -12,6 +12,7 @@ import { smokeHarness } from "./smoke.harness.js";
 import { smokeImages } from "./smoke.images.js";
 import { smokeModels } from "./smoke.models.js";
 import { smokeJira } from "./smoke.jira.js";
+import { smokeKeys } from "./smoke.keys.js";
 import { smokePi } from "./smoke.pi.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -1197,6 +1198,7 @@ try {
 	await checkSuggestions();
 	await smokePi({ call, check, dataDir, agentDir: piAgentDir });
 	await smokeJira({ call, check, dataDir });
+	await smokeKeys({ call, check });
 	await smokeDelegation({ call, check, dataDir });
 	await checkDelete();
 	await checkLock();

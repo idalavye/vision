@@ -2,6 +2,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { VisionAPI } from "../api.js";
+import { message } from "./shared.js";
 
 /**
  * Custom webhooks: anything that can POST JSON can write into a task's flow.
@@ -10,7 +11,8 @@ import type { VisionAPI } from "../api.js";
  *     Authorization: Bearer <token>            (or X-Vision-Token: <token>)
  *     { "kind": "gitlab", "ref": "!482", "event": "Pipeline", "who": "GitLab", "text": "Pipeline passed." }
  *
- * Address a task directly with `"task": "T-14"`, or everything that binds a thing with `"kind"` and `"ref"`.
+ * Address a task directly with `"task": "T-14"` or its key (`"task": "SAS-5555"`), or everything that binds a thing with
+ * `"kind"` and `"ref"`. A key that several tasks have is answered with 409 and their ids.
  * `"wake": false` leaves a parked task parked; `"note"` adds a quiet second line.
  */
 export default function webhooks(vision: VisionAPI): void {
@@ -46,8 +48,14 @@ export default function webhooks(vision: VisionAPI): void {
 		const options = { wake: payload.wake !== false };
 		const task = text(payload.task);
 		if (task) {
-			if (!vision.tasks.addEvent(task, event, options)) return { status: 404, body: { error: `No task ${task}.` } };
-			return { body: { delivered: [task] } };
+			let id: string | undefined;
+			try {
+				id = vision.tasks.find(task)?.id;
+			} catch (error) {
+				return { status: 409, body: { error: message(error) } };
+			}
+			if (!id || !vision.tasks.addEvent(id, event, options)) return { status: 404, body: { error: `No task ${task}.` } };
+			return { body: { delivered: [id] } };
 		}
 		const kind = text(payload.kind);
 		const ref = text(payload.ref);

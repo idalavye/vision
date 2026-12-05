@@ -188,7 +188,7 @@ private struct ThreadList: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if case .review(let task, _) = model.route {
-                    Button("Back to \(task)") { Task { await model.open(task) } }.buttonStyle(QuietButtonStyle()).padding(.leading, -8)
+                    Button("Back to \(model.key(of: task))") { Task { await model.open(task) } }.buttonStyle(QuietButtonStyle()).padding(.leading, -8)
                 }
                 Text(headline).font(.system(size: 18, weight: .semibold)).padding(.top, 6)
                 Text(Rich.text("!\(review.iid) \(review.title)", size: 12)).font(.vMeta).foregroundStyle(P.textSecondary).padding(.top, 4)

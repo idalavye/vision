@@ -115,6 +115,18 @@ export interface AssistantTool {
 	structuredSchema?: Record<string, unknown>;
 }
 
+/** A Jira issue as typed text names it. `label` is its status and `title` its summary, both empty when Jira was not asked. */
+export interface Issue {
+	ref: string;
+	label: string;
+	title: string;
+}
+
+/** What a key a person typed comes to, and which other tasks already go by it. */
+export interface ReadKey extends Issue {
+	shared: { id: string; key: string; title: string }[];
+}
+
 export interface WebhookRequest {
 	/** Header names are lower-case. */
 	headers: Record<string, string>;
@@ -156,7 +168,20 @@ export interface VisionAPI {
 
 	readonly tasks: {
 		list(): TaskSummary[];
+		/** By stored id, which is what extensions keep. */
 		get(id: string): Task | undefined;
+		/**
+		 * By what a person typed: an id or a task's key, in any case. Throws a sentence that lists the tasks when several
+		 * have that key.
+		 */
+		find(typed: string): Task | undefined;
+		/**
+		 * Reads text meant as a task's Jira key: a key or an issue's link. Throws a sentence when it is neither. `own` is
+		 * left out of `shared`.
+		 */
+		readKey(text: string, own?: string): Promise<ReadKey>;
+		/** Gives a task its key, changes it, or with null takes it away. */
+		setKey(id: string, issue: { ref: string; label: string } | null): Task | undefined;
 		create(title: string, state?: TaskState): Task;
 		setState(id: string, state: TaskState): Task | undefined;
 		bind(id: string, binding: Binding): Task | undefined;
@@ -201,6 +226,8 @@ export interface VisionAPI {
 	/** The coding-agent sessions every provider lists, each with the task it belongs to. */
 	sessions(): (AgentSession & { taskId: string | null })[];
 
+	/** Says how typed text becomes a Jira issue, for tasks' keys. The Jira extension does; the first to say so keeps it. */
+	registerIssueReader(read: (text: string) => Promise<Issue>): void;
 	/** Adds a line to the Watching screen. */
 	registerSource(source: Source): void;
 	/** Adds a place sessions are read from. */

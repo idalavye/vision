@@ -1,5 +1,6 @@
 import { join } from "node:path";
-import type { VisionAPI } from "../../api.js";
+import type { Issue as ReadIssue, VisionAPI } from "../../api.js";
+import { isTaskId } from "../../kernel/keys.js";
 import { clip, loadJson, message, param, saveJson, serviceAddress } from "../shared.js";
 import { type Reopened, syncAsks, type Waiting } from "./asks.js";
 import { issueTools } from "./read.js";
@@ -364,7 +365,9 @@ export default function jira(vision: VisionAPI): void {
 
 					const label = issue.fields.status?.name ?? "";
 					for (const entry of tasks) {
-						if (label && entry.label !== label) vision.tasks.bind(entry.id, { kind: "jira", ref: entry.ref, label });
+						// Not one unbound or re-keyed while Jira was being read: labelling it would bind it again.
+						const still = vision.tasks.get(entry.id)?.bindings.some((binding) => binding.kind === "jira" && binding.ref === entry.ref);
+						if (still && label && entry.label !== label) vision.tasks.bind(entry.id, { kind: "jira", ref: entry.ref, label });
 					}
 					checked += 1;
 				} catch (error) {
@@ -446,13 +449,27 @@ export default function jira(vision: VisionAPI): void {
 		return status();
 	});
 	vision.registerMethod("jira.poll", () => poll());
+	/** The issue a parsed link or key names on the connected Jira, which must have it. Only reads. */
+	async function resolve(conn: Connection, parsed: { key: string; host: string | null }): Promise<ReadIssue> {
+		const here = new URL(conn.address).host;
+		if (parsed.host && parsed.host !== here) throw new Error(`That link is on ${parsed.host}; Vision is connected to ${here}.`);
+		const issue = await fetchIssue(conn, parsed.key);
+		return { ref: issue.key, label: issue.fields.status?.name ?? "", title: issue.fields.summary ?? "" };
+	}
+
 	vision.registerMethod("jira.resolve", async (p) => {
 		if (!connection) throw new Error("Jira is not connected. Add a token in Settings.");
 		const parsed = parseIssue(param(p, "text"));
 		if (!parsed) throw new Error("Paste the issue's link, or write its key, like PAY-1312.");
-		const here = new URL(connection.address).host;
-		if (parsed.host && parsed.host !== here) throw new Error(`That link is on ${parsed.host}; Vision is connected to ${here}.`);
-		const issue = await fetchIssue(connection, parsed.key);
-		return { ref: issue.key, label: issue.fields.status?.name ?? "", title: issue.fields.summary ?? "" };
+		return resolve(connection, parsed);
+	});
+
+	// A task's key (the kernel's `tasks.create`, `tasks.setKey`, `tasks.readKey`). Unlike a bind, it works with Jira not
+	// connected: the key is then only a label, and nothing is asked of anyone.
+	vision.registerIssueReader(async (text) => {
+		const parsed = parseIssue(text);
+		if (parsed && isTaskId(parsed.key)) throw new Error(`${parsed.key} is a task's own id, not a Jira key.`);
+		if (!parsed) throw new Error(`“${clip(text.trim(), 60)}” is not a Jira key or issue link. Write a key like SAS-5555, or paste the issue's link.`);
+		return connection ? resolve(connection, parsed) : { ref: parsed.key, label: "", title: "" };
 	});
 }

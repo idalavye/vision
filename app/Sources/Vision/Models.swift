@@ -86,6 +86,8 @@ struct FlowEvent: Codable, Identifiable, Hashable, Sendable {
 /// A Vision task: the core item everything else binds to. Named `VTask` because `Task` is Swift's.
 struct VTask: Codable, Identifiable, Hashable, Sendable {
     var id: String
+    /// What it is called on screen: its Jira issue's key, or `id`. The core decides; `id` is what calls take.
+    var key: String
     var title: String
     var state: TaskState
     var last: String

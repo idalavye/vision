@@ -57,6 +57,8 @@ final class NewTaskDraft {
     struct Plan: Equatable {
         var title: String
         var binding: Found?
+        /// What the "Jira key" field holds. Empty for none.
+        var jiraKey = ""
     }
 
     typealias Resolve = @MainActor (BindingKind, String) async throws -> Found
@@ -65,14 +67,17 @@ final class NewTaskDraft {
         didSet { if typed != oldValue.trimmingCharacters(in: .whitespacesAndNewlines) { look() } }
     }
     private(set) var lookup = Lookup.none
+    /// The "Jira key" field.
+    let key: KeyDraft
 
     @ObservationIgnored private let resolve: Resolve
     @ObservationIgnored private var pending: Task<Void, Never>?
     @ObservationIgnored private var abandoned = false
     @ObservationIgnored private var planning = false
 
-    init(resolve: @escaping Resolve = NewTaskDraft.askCore) {
+    init(resolve: @escaping Resolve = NewTaskDraft.askCore, key: KeyDraft? = nil) {
         self.resolve = resolve
+        self.key = key ?? KeyDraft()
     }
 
     var typed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -80,19 +85,21 @@ final class NewTaskDraft {
     func abandon() {
         abandoned = true
         pending?.cancel()
+        key.abandon()
     }
 
     /// What Return makes. It waits for a lookup still on its way, so a quick paste and Return still binds. Nil when
-    /// nothing is typed, or when the popover closed or the text changed during the wait.
+    /// nothing is typed, when the "Jira key" field holds something that is not one, or when the popover closed or the
+    /// text changed during the wait.
     func plan() async -> Plan? {
         let asked = typed
         guard !asked.isEmpty, !planning, !abandoned else { return nil }
         planning = true
         defer { planning = false }
         await pending?.value
-        guard !abandoned, typed == asked else { return nil }
-        if case .found(let found) = lookup { return Plan(title: found.title, binding: found) }
-        return Plan(title: asked)
+        guard await key.settled(), !abandoned, typed == asked else { return nil }
+        if case .found(let found) = lookup { return Plan(title: found.title, binding: found, jiraKey: key.typed) }
+        return Plan(title: asked, jiraKey: key.typed)
     }
 
     private func look() {
@@ -180,7 +187,7 @@ struct NewTaskPopover: View {
         Task {
             guard let plan = await draft.plan() else { return }
             close()
-            await AppModel.shared.createTask(plan.title, binding: plan.binding)
+            await AppModel.shared.createTask(plan.title, binding: plan.binding, jiraKey: plan.jiraKey)
         }
     }
 
@@ -208,6 +215,7 @@ struct NewTaskPopover: View {
             case .plain(let why):
                 Text(why).font(.vMeta).foregroundStyle(P.textSecondary).fixedSize(horizontal: false, vertical: true)
             }
+            KeyField(draft: draft.key, onSubmit: submit)
             HStack {
                 Text("Return to create · Esc to close").font(.system(size: 11)).foregroundStyle(P.textSecondary)
                 Spacer()
@@ -219,6 +227,7 @@ struct NewTaskPopover: View {
         }
         .padding(14)
         .frame(width: 340)
+        .environment(AppModel.shared)
         .background(P.bg)
         .foregroundStyle(P.text)
         .onAppear { focused = true }

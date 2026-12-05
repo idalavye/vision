@@ -157,7 +157,7 @@ async function reading(smoke: Harness, model: StandInModel): Promise<void> {
 		const offered = (model.requests.at(-1)?.tools ?? []).map((tool) => tool.function.name);
 		check(
 			"each extension's read tool is offered",
-			["read_task", "create_task", "set_task_state", "read_jira_issue", "read_merge_request", "read_slack_thread", "list_sessions", "read_session", "read_pi_messages"].every((name) => offered.includes(name)),
+			["read_task", "create_task", "set_task_state", "set_task_key", "read_jira_issue", "read_merge_request", "read_slack_thread", "list_sessions", "read_session", "read_pi_messages"].every((name) => offered.includes(name)),
 			offered,
 		);
 		check("the instructions ask for a read before an answer", words(model.requests.at(-1)?.messages[0]?.content).includes("read it with a tool"));
@@ -180,7 +180,7 @@ async function reading(smoke: Harness, model: StandInModel): Promise<void> {
 
 		// Asked to start a task, it creates one and binds what it was told to: no id is guessed.
 		const made = await ask(smoke, callOf("create_task", { title: "Ownership check on detail", jira: "sas-7831" }));
-		const madeId = made.text.match(/Created (T-\d+)/)?.[1] ?? "";
+		const madeId = made.text.match(/Created SAS-7831 \(id (T-\d+)\)/)?.[1] ?? "";
 		const madeTask = await call<{ title: string; state: string; bindings: { kind: string; ref: string }[] }>("tasks.get", { id: madeId }).catch(() => undefined);
 		check(
 			"it creates a task and binds its issue, without asking",
@@ -190,6 +190,27 @@ async function reading(smoke: Harness, model: StandInModel): Promise<void> {
 		const before = (await call<unknown[]>("tasks.list")).length;
 		const wrong = await ask(smoke, callOf("create_task", { title: "Bad key", jira: "not a key" }));
 		check("a key that is not one creates nothing", wrong.tools[0]?.status === "failed" && (await call<unknown[]>("tasks.list")).length === before, wrong.tools);
+
+		// The assistant names a task by its key, keeps the id beside it, and takes either.
+		const named = `SAS-7831 (id ${madeId})`;
+		check("what the tool answers names the task by its key and keeps the id", made.text.includes(`Created ${named} “Ownership check on detail”, bound to Jira SAS-7831.`), made.text);
+		check("the assistant is told of open tasks by key and id", model.requests.some((request) => request.messages.some((m) => words(m.content).includes(`- ${named} [can wait] Ownership check on detail.`))));
+		const byKey = await ask(smoke, callOf("read_task", { id: "sas-7831" }));
+		check("it reads a task by its key", byKey.text.includes(`${named} “Ownership check on detail”`) && byKey.tools[0]?.title === "Read task SAS-7831", byKey);
+		const parked = await ask(smoke, callOf("set_task_state", { id: "SAS-7831", state: "waiting" }));
+		check("and changes its state by its key", parked.text.includes(`${named} “Ownership check on detail” is now waiting on the engineer.`) && parked.tools[0]?.title === "Set SAS-7831 to waiting", parked);
+
+		const bare = (await call<{ id: string }>("tasks.create", { title: "Needs a key" })).id;
+		const keyed = await ask(smoke, callOf("set_task_key", { id: bare, jira: "sas-7831" }));
+		const keyOf = async () => (await call<{ key: string }>("tasks.get", { id: bare })).key;
+		check("set_task_key gives a task its key without asking, and says who else has it", keyed.tools[0]?.status === "done" && (await keyOf()) === "SAS-7831" && keyed.text.includes(`has the Jira key SAS-7831. ${named} also has that key.`), keyed);
+		const several = await ask(smoke, callOf("read_task", { id: "SAS-7831" }));
+		check("a key two tasks have lists them to the assistant", several.tools[0]?.status === "failed" && several.text.includes("is the key of several tasks") && several.text.includes(madeId) && several.text.includes(bare), several.text);
+		const refused = await ask(smoke, callOf("set_task_key", { id: bare, jira: "not a key" }));
+		check("set_task_key refuses text that is not a key", refused.tools[0]?.status === "failed" && refused.text.includes("is not a Jira key or issue link") && (await keyOf()) === "SAS-7831", refused.text);
+		const cleared = await ask(smoke, callOf("set_task_key", { id: bare, jira: "" }));
+		check("and removes it with an empty string", cleared.tools[0]?.status === "done" && (await keyOf()) === bare && cleared.text.includes("had its Jira key removed"), cleared.text);
+		check("the assistant's keys only ever read Jira", seen.every((line) => line.startsWith("GET ")), seen);
 
 		const task = (await call<{ id: string }>("tasks.create", { title: "Read me" })).id;
 		await call("tasks.bind", { id: task, kind: "slack", ref: "C0THREAD99:1700000000.000100" });

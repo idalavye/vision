@@ -480,9 +480,11 @@ export default function delegation(vision: VisionAPI): void {
 	// --- The app's methods ---
 
 	const task = (params: Record<string, unknown>) => {
-		const id = param(params, "taskId");
-		if (!vision.tasks.get(id)) throw new Error(`No task ${id}.`);
-		return id;
+		const typed = param(params, "taskId");
+		const found = vision.tasks.find(typed);
+		if (!found) throw new Error(`No task ${typed}.`);
+		// Pieces are kept under the stored id, whatever the task was called by.
+		return found.id;
 	};
 
 	vision.registerMethod("delegation.get", (p) => view(task(p)));

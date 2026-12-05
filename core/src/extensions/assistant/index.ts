@@ -4,6 +4,7 @@ import type { VisionAPI } from "../../api.js";
 import { Assistant, type Input } from "./assistant.js";
 import { type ActiveConnection, checkAddress, listModels, PROVIDERS, type ProviderId, testConnection } from "./connection.js";
 import { readImages } from "./images.js";
+import { nameOf } from "../shared.js";
 import { IN_VISION, taskTools } from "./tasks.js";
 
 /**
@@ -53,13 +54,13 @@ export default function assistant(vision: VisionAPI): void {
 	const label = () => (connection ? `${connection.providerId}/${connection.model}` : null);
 
 	let lastBoard = "";
-	/** Every open task in a few lines: id, state, title, what it binds, its latest event. */
+	/** Every open task in a few lines: its key and id, state, title, what it binds, its latest event. */
 	function taskBoard(): string {
 		const open = vision.tasks.list().filter((task) => task.state !== "done");
 		if (open.length === 0) return "[Vision: the engineer has no open tasks right now.]";
 		const lines = open.map((task) => {
 			const bound = task.bindings.map((b) => `${b.kind} ${b.ref}${b.label ? ` (${b.label})` : ""}`).join(", ") || "nothing bound";
-			return `- ${task.id} [${task.state === "waiting" ? "waiting on them" : "can wait"}] ${task.title}. Bound: ${bound}. Latest: ${task.last || "nothing yet"}`;
+			return `- ${nameOf(task)} [${task.state === "waiting" ? "waiting on them" : "can wait"}] ${task.title}. Bound: ${bound}. Latest: ${task.last || "nothing yet"}`;
 		});
 		return `[Vision: the engineer's open tasks right now, for your reference. Do not repeat this list unless asked.]\n${lines.join("\n")}`;
 	}
