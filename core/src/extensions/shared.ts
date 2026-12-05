@@ -1,5 +1,6 @@
 /** Small things the service extensions (GitLab, Slack) share. */
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import type { TaskSummary, VisionAPI } from "../api.js";
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
 
@@ -57,6 +58,35 @@ export const takes = (properties: Record<string, string>): Record<string, unknow
 export function excerpt(text: string, max: number): string {
 	const kept = text.trim().replace(/\n{3,}/g, "\n\n");
 	return kept.length > max ? `${kept.slice(0, max - 1).trimEnd()}…` : kept;
+}
+
+/**
+ * Gives this kind's bindings the address of their page, wherever `pageOf` can tell it from what is already known:
+ * nothing is asked of the service here. A binding whose page it cannot tell keeps the address it had. This runs by
+ * itself when a task changes, so a new binding is linked at once; call what it returns after a poll has learned more.
+ */
+export function linkBindings(vision: VisionAPI, kind: string, pageOf: (ref: string) => string | undefined): () => void {
+	// Binding announces a change, which would come straight back here.
+	let linking = false;
+	const link = (tasks: TaskSummary[]) => {
+		if (linking) return;
+		linking = true;
+		try {
+			for (const task of tasks) {
+				for (const binding of task.bindings) {
+					const url = binding.kind === kind ? pageOf(binding.ref) : undefined;
+					if (url && url !== binding.url) vision.tasks.bind(task.id, { ...binding, url });
+				}
+			}
+		} finally {
+			linking = false;
+		}
+	};
+	vision.on("task.changed", ({ id }) => {
+		const task = id ? vision.tasks.get(id) : undefined;
+		link(task ? [task] : vision.tasks.list());
+	});
+	return () => link(vision.tasks.list());
 }
 
 export const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));

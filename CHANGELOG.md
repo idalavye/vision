@@ -8,6 +8,8 @@ short `- ` line per change. `scripts/bump-version.mjs` turns Unreleased into the
 
 ## Unreleased
 
+- A task's bound chips are one size and in their platform's colour, and a click opens the issue, merge request or Slack message in your browser; Threads and Prompt are buttons at the chip's end.
+
 ## 0.4.0 - 2026-12-05
 
 - The assistant can start a task when you ask, bound to its Jira issue or merge request.

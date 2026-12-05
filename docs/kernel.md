@@ -44,10 +44,13 @@ any service or session, and from then on nothing routes to the task. What extens
 GitLab's read marks and unsent drafts), stays, as after an unbind. So does what the assistant's own conversation store
 already holds.
 
-**Binding.** A thing a task follows: `{ kind, ref, label }`. `kind` says what sort of thing it is (`jira`, `gitlab`,
+**Binding.** A thing a task follows: `{ kind, ref, label, url? }`. `kind` says what sort of thing it is (`jira`, `gitlab`,
 `slack`, `session`, or whatever an extension brings, such as `github`); `ref` names it (`PAY-1312`, `!482`,
 `#payments`, `review PAY-1312`); `label` is a short state shown beside it. A kind is lower-case letters, digits and
-dashes. The kernel does not keep a list of kinds: any extension may use any kind.
+dashes. The kernel does not keep a list of kinds: any extension may use any kind. `url` is the thing's own page on the
+web, left out when nobody knows it. The extension that owns the kind fills it in; binding the same thing again without a
+`url` keeps the one it had, so a database from before pages were kept just gains them. `tasks.bind` from the app takes
+none. The app opens it only when it is an `https` (or `http`) address, and only on a click.
 
 **Event.** Something that happened, written into a task's flow: `{ kind, source, who, text, note, detail, at }`. Here
 `kind` is what happened in a word or two (`Reply`, `Pipeline`, `Mention`), and `source` is where it came from: a binding

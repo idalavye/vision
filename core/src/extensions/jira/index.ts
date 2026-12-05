@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { VisionAPI } from "../../api.js";
-import { clip, loadJson, message, param, saveJson, serviceAddress } from "../shared.js";
+import { clip, linkBindings, loadJson, message, param, saveJson, serviceAddress } from "../shared.js";
 import { type Reopened, syncAsks, type Waiting } from "./asks.js";
 import { issueTools } from "./read.js";
 import { type AdfNode, adfMentions, fromAdf, fromWiki, wikiMentions } from "./text.js";
@@ -170,6 +170,8 @@ export default function jira(vision: VisionAPI): void {
 	let busy = false;
 	// What needs the engineer here is said as asks (./asks.ts), and those move the task.
 	vision.asks.replaceWake();
+	const pageOf = (key: string) => (connection && KEY.test(key) ? `${connection.address}/browse/${key.toUpperCase()}` : undefined);
+	const link = linkBindings(vision, "jira", pageOf);
 
 	/** One request. There is no method argument: this extension only ever reads. */
 	async function call<T>(conn: Omit<Connection, "me">, path: string): Promise<T> {
@@ -372,6 +374,8 @@ export default function jira(vision: VisionAPI): void {
 					problems.push(said.includes(key) ? said : `${key}: ${said}`);
 				}
 			}
+			// Every bound issue, also one that could not be read just now: its address does not depend on that.
+			link();
 			saveJson(stateFile, state);
 			followed = checked;
 			lastError = problems[0] ?? "";

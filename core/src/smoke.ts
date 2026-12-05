@@ -68,6 +68,8 @@ interface DemoRequest {
 	unlisted?: boolean;
 }
 const suggestDemo = { requests: [] as DemoRequest[], listed: 0, broken: "" };
+/** Every request the GitLab and Slack stand-ins got, as "METHOD /path". */
+const serviceRequests: string[] = [];
 const demoRequest = (mr: DemoRequest) => ({
 	iid: mr.iid,
 	title: mr.title,
@@ -120,6 +122,7 @@ function modelMove(body: { messages?: { role?: string; content?: unknown }[] }):
 const fake = createServer((request, response) => {
 	const reply = (status: number, body: unknown) => response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(body));
 	const url = new URL(request.url ?? "/", "http://stand-in");
+	if (url.pathname.startsWith("/api/v4/") || url.pathname.startsWith("/slack/")) serviceRequests.push(`${request.method} ${url.pathname}`);
 
 	// GitLab's REST API: who the token is, one merge request, its notes.
 	if (url.pathname.startsWith("/api/v4/")) {
@@ -131,7 +134,7 @@ const fake = createServer((request, response) => {
 		if (path === "/user") return void reply(200, { id: 7, username: "you", name: "You Yourself" });
 		if (suggestRoute(path ?? "", url.searchParams, reply)) return;
 		if (path === "/projects/demo%2Fpayments/merge_requests/7") {
-			return void reply(200, { iid: 7, title: "Add retry to webhook dispatcher", state: gitlabDemo.state, head_pipeline: { status: gitlabDemo.pipeline } });
+			return void reply(200, { iid: 7, title: "Add retry to webhook dispatcher", state: gitlabDemo.state, head_pipeline: { status: gitlabDemo.pipeline }, web_url: `${origin}/demo/payments/-/merge_requests/7` });
 		}
 		if (path === "/projects/demo%2Fpayments/merge_requests/7/diffs") {
 			return void reply(200, [{ old_path: "store.go", new_path: "store.go", diff: "@@ -81,4 +81,4 @@\n func Put() error {\n-\treturn set(30)\n+\treturn set(cfg.TTL)\n }\n" }]);
@@ -181,7 +184,7 @@ const fake = createServer((request, response) => {
 		if (request.headers.authorization !== "Bearer xoxp-test") return void reply(200, { ok: false, error: "invalid_auth" });
 		const method = url.pathname.slice("/slack/".length);
 		const oldest = Number(url.searchParams.get("oldest") ?? 0);
-		if (method === "auth.test") return void reply(200, { ok: true, team: "Demo", user: "you", user_id: "U0SELF" });
+		if (method === "auth.test") return void reply(200, { ok: true, team: "Demo", user: "you", user_id: "U0SELF", url: "https://demo.slack.com/" });
 		if (method === "users.info") return void reply(200, { ok: true, user: { real_name: "Selin" } });
 		if (method === "conversations.info") return void reply(200, { ok: true, channel: { name: "payments-eng" } });
 		if (method === "conversations.list") return void reply(200, { ok: true, channels: [{ id: "C0CHANNEL1", name: "incidents" }], response_metadata: { next_cursor: "" } });
@@ -562,6 +565,7 @@ function checkOldDatabase(): void {
 		CREATE TABLE bindings (task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, kind TEXT NOT NULL, ref TEXT NOT NULL, label TEXT NOT NULL DEFAULT '', PRIMARY KEY (task_id, kind, ref));
 		CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, kind TEXT NOT NULL, source TEXT NOT NULL, who TEXT NOT NULL, text TEXT NOT NULL, note TEXT, at TEXT NOT NULL);
 		INSERT INTO tasks VALUES ('T-1', 'From before', 'waiting', '', '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z');
+		INSERT INTO bindings VALUES ('T-1', 'jira', 'PAY-1', 'In Review');
 	`);
 	old.close();
 	const store = new Store(file);
@@ -569,7 +573,16 @@ function checkOldDatabase(): void {
 	store.asks.open("T-1", "test", { key: "k", text: "Do it", source: "test" });
 	store.asks.settle("T-1", "test", "k", "extension");
 	const after = store.getTask("T-1");
+	const unlinked = after?.bindings[0];
+	const page = "https://example.com/browse/PAY-1";
+	store.bind("T-1", { kind: "jira", ref: "PAY-1", label: "In Review", url: page });
+	const kept = store.bind("T-1", { kind: "jira", ref: "PAY-1", label: "Done" })?.bindings[0];
 	store.close();
+	check(
+		"an old binding loads without a page, gains one, and keeps it when only its label changes",
+		unlinked?.label === "In Review" && !("url" in unlinked) && kept?.label === "Done" && kept.url === page,
+		[unlinked, kept],
+	);
 	check("an old database opens, and a task whose reason is unknown stays put", task?.asks.length === 0 && task.waitingBy === null && after?.state === "waiting", after);
 }
 
@@ -998,7 +1011,21 @@ try {
 	check("gitlab.connect says who the token is", lab.connected && lab.user === "you", lab.user);
 	const mr = await call<{ ref: string; label: string }>("gitlab.resolve", { text: `${origin}/demo/payments/-/merge_requests/7` });
 	check("a merge request's link resolves to its ref", mr.ref === "demo/payments!7" && mr.label === "open · pipeline running", `${mr.ref} (${mr.label})`);
+	type Linked = { bindings: { kind: string; ref: string; label: string; url?: string }[] };
+	const pages = async () => Object.fromEntries((await call<Linked>("tasks.get", { id: demo.id })).bindings.map((b) => [b.ref, b.url]));
+	const mergeRequestPage = `${origin}/demo/payments/-/merge_requests/7`;
+	const askedBefore = serviceRequests.length;
 	await call("tasks.bind", { id: demo.id, kind: "gitlab", ref: mr.ref, label: mr.label });
+	await call("tasks.bind", { id: demo.id, kind: "session", ref: "PAY-1", label: "pi" });
+	const linkedLab = await pages();
+	check(
+		"a bound merge request carries its page, as GitLab gave it, at once; a session has none",
+		linkedLab[mr.ref] === mergeRequestPage && linkedLab["PAY-1"] === undefined && !serviceRequests.slice(askedBefore).some((line) => line.includes("/projects/")),
+		[linkedLab, serviceRequests.slice(askedBefore)],
+	);
+	await call("tasks.bind", { id: demo.id, kind: "gitlab", ref: mr.ref, label: "relabelled" });
+	check("binding it again keeps the page", (await pages())[mr.ref] === mergeRequestPage);
+	await call("tasks.unbind", { id: demo.id, kind: "session", ref: "PAY-1" });
 	await call("tasks.setState", { id: demo.id, state: "later" });
 	const firstLook = await call<{ checked: number; delivered: number }>("gitlab.poll");
 	check("the first look replays nothing", firstLook.checked === 1 && firstLook.delivered === 0, firstLook);
@@ -1177,8 +1204,15 @@ try {
 	check("a message's link resolves to its thread", thread.ref === "C0THREAD1:1700000000.000100" && thread.label === "#payments-eng thread, always", `${thread.ref} (${thread.label})`);
 	const channel = await call<{ ref: string; label: string }>("slack.resolve", { text: "#incidents" });
 	check("a channel resolves by name", channel.ref === "#incidents" && channel.label === "channel, when related", channel.ref);
+	const askedSlack = serviceRequests.length;
 	await call("tasks.bind", { id: demo.id, kind: "slack", ref: thread.ref, label: thread.label });
 	await call("tasks.bind", { id: demo.id, kind: "slack", ref: channel.ref, label: channel.label });
+	const linkedSlack = await pages();
+	check(
+		"a followed thread and channel carry their pages in the workspace, at once and without asking Slack",
+		linkedSlack[thread.ref] === "https://demo.slack.com/archives/C0THREAD1/p1700000000000100" && linkedSlack[channel.ref] === "https://demo.slack.com/archives/C0CHANNEL1" && serviceRequests.length === askedSlack,
+		linkedSlack,
+	);
 	const quiet = await call<{ checked: number; delivered: number }>("slack.poll");
 	// The sample tasks follow channels the stand-in does not have; those are reported, and do not stop the rest.
 	check("following Slack replays nothing", quiet.checked === 2 && quiet.delivered === 0, quiet);
@@ -1192,6 +1226,11 @@ try {
 	check("the thread's reply arrives, with the mention readable", heard.delivered === 2 && inThread?.who === "Selin · #payments-eng" && inThread.text.includes("@you"), inThread?.text);
 	check("the channel delivers only the related message", related?.who === "Selin · #incidents" && !afterSlack.flow.some((e) => e.text.includes("lunch")), related?.text);
 
+	check(
+		"linking sent nothing: Slack was only read, and GitLab changed only by the buttons pressed above",
+		serviceRequests.every((line) => line.startsWith("GET ") || /^(POST|PUT) \/api\/v4\/.*\/(notes|approve|unapprove)$/.test(line)),
+		serviceRequests.filter((line) => !line.startsWith("GET ")),
+	);
 	await checkAsks(mr.ref, thread.ref, channel.ref);
 	checkOldDatabase();
 	await checkSuggestions();
