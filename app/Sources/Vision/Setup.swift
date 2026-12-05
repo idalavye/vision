@@ -806,55 +806,90 @@ private struct AppearanceRow: View {
 
 struct SetupView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.settingsScroll) private var driven
     @State private var form = ConnectionForm()
+    @State private var own = SettingsScroll()
+    @State private var position = ScrollPosition()
+
+    nonisolated private static let page = "settings"
 
     var body: some View {
-        @Bindable var model = model
-        ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                SettingsBlock(title: "AI connection", hint: "Each provider keeps its own key on this Mac. Switching never loses one.") {
-                    AIConnectionEditor(form: form)
-                    if let provider = form.subject(model), form.changed(model) {
-                        Button(form.working ? "Connecting…" : "Use \(provider.name)") { Task { _ = await form.use(model) } }
-                            .buttonStyle(ActionButtonStyle(primary: true))
-                            .disabled(!form.ready(model) || form.working)
+        let scroll = driven ?? own
+        GeometryReader { window in
+            HStack(spacing: 0) {
+                if window.size.width >= SettingsLayout.listFrom { SettingsSectionList(scroll: scroll) }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: SettingsLayout.gap) {
+                        ForEach(SettingsSection.allCases) { section in
+                            block(section)
+                                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.page)).minY } action: { scroll.measured(section, top: $0) }
+                        }
                     }
+                    .frame(maxWidth: SettingsLayout.column, alignment: .leading)
+                    .padding(.horizontal, SettingsLayout.side)
+                    .padding(.vertical, SettingsLayout.gap)
+                    .frame(maxWidth: .infinity)
+                    .coordinateSpace(.named(Self.page))
                 }
-                SettingsBlock(title: "Tools", hint: "What Vision reads to keep your tasks current. Each one is an extension of the core.") {
-                    ToolsList()
-                }
-                SettingsBlock(title: "MCP servers", hint: "Tools from servers you add yourself. The assistant asks before one that may change something.") {
-                    McpServersList()
-                }
-                SettingsBlock(title: "Skills", hint: "Your own instructions for kinds of request. The assistant reads one only when a request calls for it.") {
-                    SkillsList()
-                }
-                SettingsBlock(title: "Code mode") { CodeModeRow() }
-                SettingsBlock(title: "Interruptions", hint: "How Vision tells you that something needs you.") {
-                    VStack(spacing: 0) {
-                        SwitchRow(title: "Open the notch", hint: "A strip at the top of the screen that opens on what is waiting.", isOn: $model.notchEnabled)
-                        Rectangle().fill(P.border).frame(height: 1)
-                        NotificationRows()
-                        Rectangle().fill(P.border).frame(height: 1)
-                        SwitchRow(title: "Nudge me inside a chat", hint: "Not built yet.", isOn: .constant(false), enabled: false)
-                    }
-                }
-                PermissionsBlock()
-                SettingsBlock(title: "Updates") { UpdateRows() }
-                SettingsBlock(title: "General") {
-                    VStack(spacing: 0) {
-                        AppearanceRow(selection: $model.appearance)
-                        Rectangle().fill(P.border).frame(height: 1)
-                        LoginItemRow()
-                    }
-                    Button("Run setup again") { model.runSetupAgain() }.buttonStyle(QuietButtonStyle()).padding(.leading, -8)
+                .scrollPosition($position)
+                .onScrollGeometryChange(for: SettingsPlace.self) { geometry in
+                    SettingsPlace(offset: geometry.contentOffset.y + geometry.contentInsets.top, height: geometry.containerSize.height, length: geometry.contentSize.height)
+                } action: { _, new in scroll.moved(to: new) }
+                .onScrollPhaseChange { _, phase in scroll.phase(phase) }
+                .onChange(of: scroll.destination) { _, destination in
+                    guard let destination else { return }
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { position.scrollTo(y: destination) }
+                    scroll.destination = nil
                 }
             }
-            .frame(maxWidth: 600, alignment: .leading)
-            .padding(.horizontal, 24)
-            .padding(.vertical, 28)
-            .frame(maxWidth: .infinity)
         }
         .onAppear { form.load(form.subject(model)) }
+    }
+
+    @ViewBuilder private func block(_ section: SettingsSection) -> some View {
+        @Bindable var model = model
+        switch section {
+        case .ai:
+            SettingsBlock(title: section.title, hint: section.hint) {
+                AIConnectionEditor(form: form)
+                if let provider = form.subject(model), form.changed(model) {
+                    Button(form.working ? "Connecting…" : "Use \(provider.name)") { Task { _ = await form.use(model) } }
+                        .buttonStyle(ActionButtonStyle(primary: true))
+                        .disabled(!form.ready(model) || form.working)
+                }
+            }
+        case .tools:
+            SettingsBlock(title: section.title, hint: section.hint) { ToolsList() }
+        case .mcp:
+            SettingsBlock(title: section.title, hint: section.hint) { McpServersList() }
+        case .skills:
+            SettingsBlock(title: section.title, hint: section.hint) { SkillsList() }
+        case .codeMode:
+            SettingsBlock(title: section.title, hint: section.hint) { CodeModeRow() }
+        case .interruptions:
+            SettingsBlock(title: section.title, hint: section.hint) {
+                VStack(spacing: 0) {
+                    SwitchRow(title: "Open the notch", hint: "A strip at the top of the screen that opens on what is waiting.", isOn: $model.notchEnabled)
+                    Rectangle().fill(P.border).frame(height: 1)
+                    NotificationRows()
+                    Rectangle().fill(P.border).frame(height: 1)
+                    SwitchRow(title: "Nudge me inside a chat", hint: "Not built yet.", isOn: .constant(false), enabled: false)
+                }
+            }
+        case .permissions:
+            PermissionsBlock()
+        case .updates:
+            SettingsBlock(title: section.title, hint: section.hint) { UpdateRows() }
+        case .general:
+            SettingsBlock(title: section.title, hint: section.hint) {
+                VStack(spacing: 0) {
+                    AppearanceRow(selection: $model.appearance)
+                    Rectangle().fill(P.border).frame(height: 1)
+                    LoginItemRow()
+                }
+                Button("Run setup again") { model.runSetupAgain() }.buttonStyle(QuietButtonStyle()).padding(.leading, -8)
+            }
+        }
     }
 }
