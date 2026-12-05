@@ -2,7 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 import SwiftUI
 
-/// A borderless panel pinned to the top centre of the main screen, over the notch. Its transparent area passes clicks
+/// A borderless panel pinned to the top of the notched screen, over the notch, or else to the top of the main one. Its transparent area passes clicks
 /// through, so only the black shape is interactive. The window stays at one size and the shape moves inside it.
 ///
 /// The panel never becomes key and Vision is usually not the app in front, so it watches the mouse itself: monitors
@@ -12,6 +12,8 @@ final class NotchPanel: NSPanel {
 
     private let state = NotchState()
     private var monitors: [Any] = []
+    /// The last menu bar height seen on each display. It keeps the pill from changing size while the bar is hidden.
+    private var menuBars: [CGDirectDisplayID: CGFloat] = [:]
     private lazy var escape = EscapeKey { [weak self] in self?.state.close() }
 
     init(model: AppModel) {
@@ -29,6 +31,8 @@ final class NotchPanel: NSPanel {
         state.changed = { [weak self] mode in self?.escape.hold(mode == .pinned) }
         reposition()
         NotificationCenter.default.addObserver(self, selector: #selector(reposition), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        // A menu bar hidden when Vision started, as in full screen, is first seen on another space.
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(reposition), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
     }
 
     override var canBecomeKey: Bool { false }
@@ -76,21 +80,25 @@ final class NotchPanel: NSPanel {
     }
 
     @objc private func reposition() {
-        guard let screen = NSScreen.main else { return }
-        setFrame(CGRect(x: screen.frame.midX - Self.size.width / 2, y: screen.frame.maxY - Self.size.height, width: Self.size.width, height: Self.size.height), display: true)
-        state.top = CGPoint(x: frame.midX, y: frame.maxY)
+        guard let screen = NotchMetrics.pick(NSScreen.screens, builtIn: \.isBuiltIn, notched: { $0.notchMetrics(menuBar: 0).notched }) else { return }
+        let bar = screen.menuBarHeight
+        if bar > 0 { menuBars[screen.displayID] = bar }
+        let metrics = screen.notchMetrics(menuBar: menuBars[screen.displayID] ?? 0)
+        state.place(metrics)
+        // Changed in place, never taken off the screen and put back, so nothing flickers.
+        let target = metrics.panelFrame(Self.size)
+        if frame != target { setFrame(target, display: true) }
         pointerMoved()
     }
 }
 
-/// The two shapes the panel takes, and how it moves between them.
+/// The two shapes the panel takes, and how it moves between them. The idle one is measured: see `NotchMetrics`.
 private enum NotchShape {
-    static let idle = CGSize(width: 260, height: 32)
     static let openWidth: CGFloat = 500
     static let openPadding: CGFloat = 16
     static let openBottom: CGFloat = 14
-    /// From the top of the shape to what only the open one shows.
-    static let detailsTop = idle.height + 10
+    /// From the bottom of the idle shape to what only the open one shows.
+    static let detailsGap: CGFloat = 10
 
     /// Springs damped enough to settle without a visible bounce. Turned round half way, they carry on from where
     /// the shape is.
@@ -124,9 +132,11 @@ final class NotchState {
     var open: Bool { mode != .closed }
 
     @ObservationIgnored var changed: ((Mode) -> Void)?
+    /// The screen's notch, which the view draws to and the pointer is tested against.
+    private(set) var metrics: NotchMetrics
     /// The top centre of the shape, in screen coordinates.
-    @ObservationIgnored var top = CGPoint.zero
-    @ObservationIgnored var openHeight = NotchShape.idle.height
+    @ObservationIgnored private(set) var top: CGPoint
+    @ObservationIgnored var openHeight: CGFloat
     @ObservationIgnored var pointer: () -> CGPoint = { NSEvent.mouseLocation }
     @ObservationIgnored private var pending: Task<Void, Never>?
     /// Where the pointer was when the wait to open began.
@@ -134,7 +144,17 @@ final class NotchState {
     /// Closed with the pointer still on it: it stays closed until the pointer has left.
     @ObservationIgnored private var held = false
 
-    init(open: Bool = false) { mode = open ? .pinned : .closed }
+    init(open: Bool = false, metrics: NotchMetrics = .unmeasured) {
+        mode = open ? .pinned : .closed
+        self.metrics = metrics
+        top = CGPoint(x: metrics.centre, y: metrics.top)
+        openHeight = metrics.height
+    }
+
+    func place(_ metrics: NotchMetrics) {
+        top = CGPoint(x: metrics.centre, y: metrics.top)
+        if metrics != self.metrics { self.metrics = metrics }
+    }
 
     func pointerMoved() {
         let point = pointer()
@@ -214,7 +234,7 @@ final class NotchState {
         }
     }
 
-    private func isOnIdle(_ point: CGPoint) -> Bool { isOn(point, NotchShape.idle, reach: 0) }
+    func isOnIdle(_ point: CGPoint) -> Bool { isOn(point, metrics.idle, reach: 0) }
 
     private func isOnOpen(_ point: CGPoint, reach: CGFloat) -> Bool {
         isOn(point, CGSize(width: NotchShape.openWidth, height: openHeight), reach: reach)
@@ -257,7 +277,7 @@ private final class EscapeKey {
     }
 }
 
-/// Idle it is a pill with the mark and the waiting count. Open, it shows the first waiting task.
+/// Idle it is the notch widened on both sides, or a pill, with the mark and the waiting count. Open, it shows the first waiting task.
 struct NotchView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
@@ -269,10 +289,10 @@ struct NotchView: View {
 
     init(state: NotchState) { _state = State(initialValue: state) }
 
-    init(startOpen: Bool = false) { self.init(state: NotchState(open: startOpen)) }
-
     private var open: Bool { state.open }
-    private var openHeight: CGFloat { NotchShape.detailsTop + detailsHeight + NotchShape.openBottom }
+    private var metrics: NotchMetrics { state.metrics }
+    private var detailsTop: CGFloat { metrics.height + NotchShape.detailsGap }
+    private var openHeight: CGFloat { detailsTop + detailsHeight + NotchShape.openBottom }
 
     private var fading: Animation? { reduceMotion ? nil : open ? NotchShape.arrive : NotchShape.leave }
 
@@ -301,6 +321,7 @@ struct NotchView: View {
             .animation(reduceMotion ? nil : NotchShape.grow, value: detailsHeight)
             // The notch is always black, so it always uses the dark palette.
             .environment(\.colorScheme, .dark)
+            .offset(x: metrics.shift(in: NotchPanel.size))
             Spacer(minLength: 0)
         }
         .frame(width: NotchPanel.size.width, height: NotchPanel.size.height, alignment: .top)
@@ -311,11 +332,12 @@ struct NotchView: View {
     /// Both states are always laid out, and only sizes, corners and opacity change between them, so a change of mind
     /// half way turns round from where it is.
     private var shape: some View {
-        let width = open ? NotchShape.openWidth : NotchShape.idle.width
-        let corners = UnevenRoundedRectangle(bottomLeadingRadius: open ? 24 : 12, bottomTrailingRadius: open ? 24 : 12)
+        let width = open ? NotchShape.openWidth : metrics.idle.width
+        let radius = open ? 24 : metrics.radius
+        let corners = UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius)
         return ZStack(alignment: .top) {
             strip
-                .padding(.horizontal, open ? NotchShape.openPadding : 14)
+                .padding(.horizontal, open ? NotchShape.openPadding : 12)
                 .frame(width: width)
             details
                 .frame(width: NotchShape.openWidth - 2 * NotchShape.openPadding, alignment: .leading)
@@ -325,32 +347,39 @@ struct NotchView: View {
                 .animation(fading) { $0.opacity(open ? 1 : 0).blur(radius: open || reduceMotion ? 0 : 6) }
                 .allowsHitTesting(open)
                 .accessibilityHidden(!open)
-                .padding(.top, NotchShape.detailsTop)
+                .padding(.top, detailsTop)
         }
-        .frame(width: width, height: open ? openHeight : NotchShape.idle.height, alignment: .top)
+        .frame(width: width, height: open ? openHeight : metrics.height, alignment: .top)
         .foregroundStyle(P.text)
         .clipShape(corners)
         .background(.black, in: corners)
     }
 
+    /// Idle, the middle of the strip is behind the camera: only the mark left of it and the count right of it show.
     private var strip: some View {
-        Button {
+        let scale = metrics.scale
+        let count = model.waiting.count
+        return Button {
             state.click()
         } label: {
             HStack(spacing: 8) {
-                Mark(size: 16)
-                Text("vision").font(.system(size: 13, weight: .bold)).foregroundStyle(P.primary)
+                Mark(size: 16 * scale)
+                Text("vision").font(.system(size: 13 * scale, weight: .bold)).foregroundStyle(P.primary)
+                    .fixedSize()
                     .animation(fading) { $0.opacity(open ? 1 : 0) }
                     .accessibilityHidden(true)
-                Spacer()
-                Circle().fill(P.primary).frame(width: 6, height: 6)
-                Text("\(model.waiting.count)").font(.system(size: 12, weight: .semibold))
+                Spacer(minLength: 0)
+                HStack(spacing: 5) {
+                    Circle().fill(P.primary).frame(width: 6 * scale, height: 6 * scale)
+                    // Three figures would reach under the camera.
+                    if metrics.showsCount { Text(count > 99 ? "99+" : "\(count)").font(.system(size: 12 * scale, weight: .semibold)).fixedSize() }
+                }
             }
-            .frame(height: NotchShape.idle.height)
+            .frame(height: metrics.height)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Vision: \(model.waiting.count) waiting on you")
+        .accessibilityLabel("Vision: \(count) waiting on you")
     }
 
     private var details: some View {
