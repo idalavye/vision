@@ -9,6 +9,7 @@ short `- ` line per change. `scripts/bump-version.mjs` turns Unreleased into the
 ## Unreleased
 
 - Fixed: the notch panel is sized from your screen's own notch instead of fixed numbers, and is a pill as tall as the menu bar where there is none.
+- Settings has a list of its sections on the left: it marks where you are, and a click goes there. A narrow window hides it.
 
 ## 0.4.0 - 2026-12-05
 

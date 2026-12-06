@@ -222,6 +222,7 @@ enum Snapshotter {
         clock()
         await markdown(to: folder, model: model)
         await pieces(to: folder, model: model)
+        await settingsSections(to: folder, model: model)
         // Last, because it writes into tasks the pictures above show as they were seeded.
         await unread(to: folder, model: model)
         await delete(to: folder, model: model)

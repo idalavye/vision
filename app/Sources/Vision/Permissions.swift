@@ -276,7 +276,7 @@ struct PermissionsBlock: View {
     var permissions = Permissions.shared
 
     var body: some View {
-        SettingsBlock(title: "Permissions", hint: "What macOS has to allow. Every one is optional.") {
+        SettingsBlock(title: SettingsSection.permissions.title, hint: SettingsSection.permissions.hint) {
             PermissionsList(permissions: permissions)
         }
     }
