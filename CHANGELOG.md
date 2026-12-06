@@ -15,6 +15,8 @@ short `- ` line per change. `scripts/bump-version.mjs` turns Unreleased into the
 - Vision asks before it restarts while the assistant is answering, a piece is running or something you typed is not sent.
 - Where Vision cannot replace itself, such as when it runs from the disk image, it says why and offers the disk image as before.
 - A task's bound chips are one size and in their platform's colour, and a click opens the issue, merge request or Slack message in your browser; Threads and Prompt are buttons at the chip's end.
+- Give a task its Jira key, when you create it or on its page, and it goes by that key instead of `T-9` everywhere.
+- Type the key wherever an id works, including with the assistant. Nothing is sent to Jira.
 
 ## 0.4.0 - 2026-12-05
 

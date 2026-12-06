@@ -4,7 +4,7 @@
  */
 import { readFileSync } from "node:fs";
 import type { VisionAPI } from "../../api.js";
-import { arg, excerpt, takes } from "../shared.js";
+import { arg, excerpt, nameOf, takes } from "../shared.js";
 
 interface Part {
 	type?: string;
@@ -44,8 +44,12 @@ export function said(file: string, keep = 20): string[] {
 }
 
 export function sessionTools(vision: VisionAPI): void {
+	const taskName = (id: string) => {
+		const task = vision.tasks.get(id);
+		return task ? nameOf(task) : id;
+	};
 	const line = (s: ReturnType<VisionAPI["sessions"]>[number]) =>
-		`- ${s.name ?? "(unnamed)"} · id ${s.id} · ${s.tool} · ${s.state} · in ${s.cwd}${s.taskId ? ` · task ${s.taskId}` : ""} · last active ${s.lastActivityAt}`;
+		`- ${s.name ?? "(unnamed)"} · id ${s.id} · ${s.tool} · ${s.state} · in ${s.cwd}${s.taskId ? ` · task ${taskName(s.taskId)}` : ""} · last active ${s.lastActivityAt}`;
 
 	vision.registerTools(() => [
 		{

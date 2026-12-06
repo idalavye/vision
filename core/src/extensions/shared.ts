@@ -90,3 +90,6 @@ export function linkBindings(vision: VisionAPI, kind: string, pageOf: (ref: stri
 }
 
 export const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** A task as the assistant and sessions are told of it: its key, with the id beside it, which tools and files use. */
+export const nameOf = (task: { id: string; key: string }): string => (task.key === task.id ? task.id : `${task.key} (id ${task.id})`);

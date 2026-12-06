@@ -388,7 +388,7 @@ struct NotchView: View {
             if let task {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
-                        IDChip(text: task.id)
+                        TaskChip(id: task.id, key: task.key)
                         Text(task.title).font(.vMeta).foregroundStyle(P.textSecondary).lineLimit(1)
                     }
                     Text(task.last.isEmpty ? "No events yet." : task.last).font(.system(size: 14)).lineLimit(2)

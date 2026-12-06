@@ -232,6 +232,8 @@ enum Snapshotter {
         await harness(to: folder, model: model)
         await slashCommands(to: folder, model: model)
         await bindingChips(to: folder, model: model)
+        // After everything: it gives sample tasks other keys.
+        await jiraKeys(to: folder, model: model)
         try? FileManager.default.removeItem(at: scratch)
         NSApp.terminate(nil)
     }

@@ -58,6 +58,9 @@ time it is read. `home` is the data folder itself, for a file the engineer write
 | `list()` | Task summaries, newest change first |
 | `get(id)` | The task with its `flow`, or `undefined` |
 | `create(title, state?)` | The new task. `state` defaults to `later`. |
+| `find(typed)` | The ids a typed id or key means: one, none, or every task that shares the key. |
+| `readKey(text, own?)` | `{ ref, label, title, shared }` for an issue key or link. Throws a sentence when it is neither. |
+| `setKey(id, { ref, label } \| null)` | The task. Sets, changes or (`null`) removes the binding its key comes from. |
 | `setState(id, state)` | The task, or `undefined` if there is none |
 | `bind(id, { kind, ref, label, url? })` | The task. Binding the same `kind` and `ref` again updates the label, and the `url` when you give one. |
 | `unbind(id, kind, ref)` | The task |
@@ -67,6 +70,9 @@ time it is read. `home` is the data folder itself, for a file the engineer write
 | `withdrawSuggestion(id, kind, ref)` | The task. Takes a proposal of yours back. |
 
 Every change tells the app, so the window updates on its own.
+
+A summary's `id` is what every call takes; its `key` is what to call the task in text a person reads (see
+[kernel.md](kernel.md#the-model)). Take what a person typed through `find` first.
 
 ### Suggestions
 
@@ -197,6 +203,12 @@ vision.registerSource({
 	status: () => (token ? { on: true, detail: "Polls every minute" } : { on: false, detail: "No token yet" }),
 });
 ```
+
+### `vision.registerIssueReader(read)`
+
+`read(text)` returns `{ ref, label, title }` for an issue key or link, or throws a plain sentence. The kernel calls it
+when someone gives a task its key, so that it stays free of any one service. The `jira` extension registers it. It must
+only read, and must still parse a key when its service is not connected.
 
 ### `vision.registerSessions(provider)`
 
@@ -365,7 +377,7 @@ Content-Type: application/json
 
 | Field | Meaning |
 |---|---|
-| `task` | A task id, to write into that one task. |
+| `task` | A task's id or key, to write into that one task. A key shared by several tasks is `409`, with an `error` that lists them. |
 | `kind`, `ref` | Or the thing that happened to: every task that binds it gets the event. |
 | `text` | What happened. Required. |
 | `event` | The short label. Default `Webhook`. |

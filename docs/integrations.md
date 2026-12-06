@@ -179,6 +179,14 @@ issue security level it should read.
 (`PAY-1312`). Vision checks that it can read it. The first look replays nothing; a mention you had not answered yet is
 still asked about.
 
+**Name a task by its issue.** A task goes by the key of its first Jira issue (`SAS-5555`) wherever Vision shows it, and
+that key works wherever you would type the id. Give it in **Jira key** when you create a task, or later on the task page
+with **Add Jira key** (**Change Jira key** to change or remove it). A key or the issue's link both work. The assistant
+can do it too. The key is an ordinary Jira binding, so the issue is followed like any other. Nothing is sent to Jira.
+
+Connected, Vision reads the issue first and refuses one it cannot find. Not connected, it takes the key as written, as a
+label only, and says so; the status fills in once you connect.
+
 **Where it is kept.** The token is in the Keychain (`tool_key:jira`), the address and email in
 `~/.vision/config.json` under `tools.jira`. `extension-data/jira/state.json` holds only what was last seen.
 

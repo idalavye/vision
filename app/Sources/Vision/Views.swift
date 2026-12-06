@@ -71,8 +71,8 @@ private struct TitleBar: View {
         case .sessions: return "Sessions"
         case .watching: return "Watching"
         case .setup: return "Settings"
-        case .task(let id): return model.current.map { "\($0.id) · \($0.title)" } ?? id
-        case .review(let task, _): return model.review.map { "\(task) · !\($0.iid) threads" } ?? "\(task) · threads"
+        case .task(let id): return model.current.map { "\($0.key) · \($0.title)" } ?? model.key(of: id)
+        case .review(let task, _): return model.review.map { "\(model.key(of: task)) · !\($0.iid) threads" } ?? "\(model.key(of: task)) · threads"
         }
     }
 
@@ -415,13 +415,13 @@ struct TaskRow: View {
             Task { await model.open(task.id) }
         } content: {
             HStack(spacing: spelled ? 12 : 10) {
-                IDChip(text: task.id)
+                TaskChip(id: task.id, key: task.key)
                     .overlay(alignment: .topTrailing) {
                         if task.unreadCount > 0 {
                             UnreadBadge(count: task.unreadCount).offset(x: 7, y: -7).accessibilityLabel("\(task.unreadCount) unread")
                         }
                     }
-                    .frame(minWidth: 38)
+                    .frame(minWidth: model.keyColumn)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(task.title).font(.vRowTitle).lineLimit(1)
                     // A waiting task says what for; the rest say what happened last.
@@ -446,7 +446,10 @@ struct TaskRow: View {
                 Text(Rel.ago(task.updatedAt)).font(.vMeta).foregroundStyle(P.textSecondary).frame(minWidth: spelled ? 36 : 0, alignment: .trailing)
             }
         }
-        .contextMenu { DeleteTaskButton(task: task) }
+        .contextMenu {
+            CopyKeyButton(key: task.key)
+            DeleteTaskButton(task: task)
+        }
     }
 }
 
@@ -655,9 +658,9 @@ private struct StreamRow: View {
         } content: {
             HStack(spacing: 10) {
                 if let id = event.taskId {
-                    IDChip(text: id)
+                    TaskChip(id: id, key: model.key(of: id))
                         .overlay(alignment: .topTrailing) { if event.unread == true { UnreadDot().offset(x: 4, y: -4) } }
-                        .frame(minWidth: 38)
+                        .frame(minWidth: model.keyColumn)
                 }
                 (Text(event.kind + ". ").fontWeight(.semibold) + Text(Markdown.preview(event.text))).font(.vBody).lineLimit(1)
                 Spacer(minLength: 8)
@@ -729,7 +732,7 @@ struct TaskView: View {
     /// The session binding whose prompt box is open.
     @State private var prompting: String? = Snapshotter.folder == nil ? nil : "review PAY-1312"
 
-    enum Picking: Hashable { case session, slack, work }
+    enum Picking: Hashable { case session, slack, work, key }
 
     /// The reading column: wide enough for a sentence, with room to breathe on both sides.
     static let column: CGFloat = 800
@@ -741,7 +744,7 @@ struct TaskView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 0) {
                             HStack(spacing: 12) {
-                                IDChip(text: task.id)
+                                TaskChip(id: task.id, key: task.key).contextMenu { CopyKeyButton(key: task.key) }
                                 Text(task.title).font(.system(size: 26, weight: .semibold))
                                 Spacer()
                                 Menu {
@@ -772,9 +775,15 @@ struct TaskView: View {
                                 Button("Bind a session") { picker = picker == .session ? nil : .session }.buttonStyle(QuietButtonStyle()).frame(height: BindingChip.height)
                                 Button("Follow in Slack") { picker = picker == .slack ? nil : .slack }.buttonStyle(QuietButtonStyle()).frame(height: BindingChip.height)
                                 Button("Bind an issue or merge request") { picker = picker == .work ? nil : .work }.buttonStyle(QuietButtonStyle()).frame(height: BindingChip.height)
+                                Button(task.key == task.id ? "Add Jira key" : "Change Jira key") { picker = picker == .key ? nil : .key }.buttonStyle(QuietButtonStyle()).frame(height: BindingChip.height)
                             }
                             .padding(.top, 16)
-                            if let picker {
+                            if task.key != task.id && !model.toolsConnected.contains("jira") {
+                                Text(KeyDraft.labelOnly(task.key)).font(.vMeta).foregroundStyle(P.textSecondary).padding(.top, 10)
+                            }
+                            if picker == .key {
+                                KeyEditor(task: task) { picker = nil }.id(task.id).padding(.top, 12)
+                            } else if let picker {
                                 BindPicker(task: task, picking: picker) { self.picker = nil }.padding(.top, 12)
                             }
                             SuggestionList(task: task)
@@ -805,7 +814,7 @@ struct TaskView: View {
                     if let problem = model.taskProblem {
                         Text(problem).font(.vMeta).foregroundStyle(P.caution).frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    Composer(placeholder: "Ask about \(task.id), or tell Vision what to change", large: true) { text, images in
+                    Composer(placeholder: "Ask about \(task.key), or tell Vision what to change", large: true) { text, images in
                         Task { await model.ask(about: task, text, images: images) }
                     }
                 }
@@ -939,6 +948,8 @@ private struct BindPicker: View {
         case .slack:
             // A message's link follows its thread; a name follows the channel.
             typed(.slack, text.contains("/archives/") ? "thread, always" : "channel, when related")
+        // The key has its own editor (JiraKey.swift).
+        case .key: break
         case .work:
             // An issue's link has /browse/ or selectedIssue, whatever else is in it.
             let issueLink = text.contains("/browse/") || text.contains("selectedIssue=")
@@ -958,6 +969,8 @@ private struct BindPicker: View {
                 PlainField(prompt: "Session name, like review PAY-1312", text: $text, onSubmit: submit).frame(width: 260)
             case .slack:
                 PlainField(prompt: "Paste a message's link for its thread, or #channel", text: $text, onSubmit: submit).frame(width: 340)
+            case .key:
+                EmptyView()
             case .work:
                 PlainField(prompt: "PAY-1312, or an issue or merge request link", text: $text, onSubmit: submit).frame(width: 320)
             }
@@ -977,15 +990,6 @@ private struct BindPicker: View {
 struct TasksView: View {
     @Environment(AppModel.self) private var model
     @State private var adding = false
-    @State private var title = ""
-
-    private func create() {
-        let value = title.trimmingCharacters(in: .whitespaces)
-        guard !value.isEmpty else { return }
-        title = ""
-        adding = false
-        Task { await model.createTask(value) }
-    }
 
     var body: some View {
         ScrollView {
@@ -1001,16 +1005,7 @@ struct TasksView: View {
                 }
                 .padding(.horizontal, 8)
                 if adding {
-                    HStack(spacing: 8) {
-                        PlainField(prompt: "What is the work?", text: $title, onSubmit: create)
-                            .holdsUnsent(!title.trimmingCharacters(in: .whitespaces).isEmpty)
-                        Button("Create", action: create).buttonStyle(ActionButtonStyle(primary: true))
-                        Button("Cancel") { adding = false }.buttonStyle(QuietButtonStyle())
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .background(P.bgSecondary, in: RoundedRectangle(cornerRadius: P.Radius.base))
-                    .overlay(RoundedRectangle(cornerRadius: P.Radius.base).strokeBorder(P.border))
+                    NewTaskForm { adding = false }
                 }
                 ForEach([TaskState.waiting, .later, .done], id: \.self) { state in
                     let tasks = model.tasks.filter { $0.state == state }
@@ -1090,7 +1085,7 @@ private struct SessionRow: View {
             Circle().fill(sessionTint(session.state)).frame(width: 8, height: 8)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
-                    if let id = session.taskId { IDChip(text: id) }
+                    if let id = session.taskId { TaskChip(id: id, key: model.key(of: id)) }
                     Text(session.title).font(.system(size: 13, weight: .semibold, design: .monospaced))
                     Text(session.tool).font(.system(size: 11, weight: .semibold))
                         .padding(.horizontal, 6).background(P.bgSecondary, in: Capsule()).overlay(Capsule().strokeBorder(P.border))
@@ -1109,7 +1104,7 @@ private struct SessionRow: View {
                 Button("Prompt") { prompting.toggle() }.buttonStyle(QuietButtonStyle())
             }
             if let id = session.taskId {
-                Button("Open \(id)") { Task { await model.open(id) } }.buttonStyle(QuietButtonStyle())
+                Button("Open \(model.key(of: id))") { Task { await model.open(id) } }.buttonStyle(QuietButtonStyle())
             }
         }
         if prompting && connected {

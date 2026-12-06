@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { AgentSession, AssistantTool, EventOptions, Extension, NewEvent, SessionProvider, Source, VisionAPI, VisionEvents } from "../api.js";
+import type { AgentSession, AssistantTool, EventOptions, Extension, Issue, NewEvent, ReadKey, SessionProvider, Source, VisionAPI, VisionEvents } from "../api.js";
 import { HookServer } from "./hooks.js";
 import { RpcError, RpcServer, str } from "./rpc.js";
 import { type FlowEvent, Store, type Task, type TaskState } from "./store.js";
@@ -38,6 +38,8 @@ export class Kernel {
 	private readonly extensions: ExtensionInfo[] = [];
 	/** Extensions that open their own asks, so their `wake` is not turned into one. */
 	private readonly asking = new Set<string>();
+	/** How typed text becomes a Jira issue. The kernel reads no service itself. */
+	private issueReader: ((text: string) => Promise<Issue>) | undefined;
 
 	constructor(readonly dataDir: string) {
 		mkdirSync(dataDir, { recursive: true });
@@ -143,6 +145,28 @@ export class Kernel {
 		return this.asking.has(extension) ? { ...options, wake: false, needsYou } : { ...options, needsYou };
 	}
 
+	// --- Tasks as a person names them ---
+
+	private find(typed: string): Task | undefined {
+		const ids = this.store.findIds(typed);
+		if (ids.length > 1) {
+			const named = ids.map((id) => `${id} “${this.store.getTask(id)?.title}”`).join(", ");
+			throw new RpcError(-32005, `${typed.trim().toUpperCase()} is the key of several tasks: ${named}. Use one of those ids.`);
+		}
+		return ids[0] ? this.store.getTask(ids[0]) : undefined;
+	}
+
+	private async readKey(text: string, own?: string): Promise<ReadKey> {
+		if (!this.issueReader) throw new Error("Jira keys cannot be read: the jira extension did not load.");
+		const issue = await this.issueReader(text);
+		const shared = this.store
+			.listTasks()
+			.filter((task) => task.id !== own && task.key === issue.ref.toUpperCase())
+			.map(({ id, key, title }) => ({ id, key, title }))
+			.sort((a, b) => Number(a.id.slice(2)) - Number(b.id.slice(2)));
+		return { ...issue, shared };
+	}
+
 	// --- The kernel's own RPC methods ---
 
 	private registerOwn(): void {
@@ -175,21 +199,46 @@ export class Kernel {
 			}),
 		);
 		own("tasks.list", () => store.listTasks());
-		own("tasks.get", (p) => found(store.getTask(str(p, "id")), str(p, "id")));
+		// Wherever a task is named here, its key does as well as its id.
+		const named = (p: Record<string, unknown>): Task => found(this.find(str(p, "id")), str(p, "id"));
+		const optional = (p: Record<string, unknown>, key: string): string => {
+			if (p[key] !== undefined && typeof p[key] !== "string") throw new RpcError(-32602, `"${key}" must be a string`);
+			return ((p[key] as string | undefined) ?? "").trim();
+		};
+		own("tasks.get", (p) => named(p));
 		own("tasks.create", (p) => {
-			const task = store.createTask(str(p, "title"), p.state === undefined ? "later" : oneOf(p, "state", STATES));
-			store.addEvent(task.id, {
-				kind: "Created",
-				source: "vision",
-				who: "Vision",
-				text: "Task created. Bind an issue, a merge request, a session or a Slack thread and its events will flow in here.",
-			});
-			this.changed(task.id);
-			return store.getTask(task.id);
+			const title = str(p, "title");
+			const state = p.state === undefined ? "later" : oneOf(p, "state", STATES);
+			const typed = optional(p, "jiraKey");
+			const create = (issue?: Issue) => {
+				const task = store.createTask(title, state);
+				store.addEvent(task.id, {
+					kind: "Created",
+					source: "vision",
+					who: "Vision",
+					text: "Task created. Bind an issue, a merge request, a session or a Slack thread and its events will flow in here.",
+				});
+				if (issue) store.setKey(task.id, issue);
+				this.changed(task.id);
+				return store.getTask(task.id);
+			};
+			// The key is read first: text that is not one must leave no task behind.
+			return typed ? this.readKey(typed).then(create) : create();
+		});
+		// What the app shows beside the "Jira key" field while it is being filled in. Changes nothing.
+		own("tasks.readKey", (p) => this.readKey(str(p, "jiraKey"), typeof p.id === "string" ? this.find(p.id)?.id : undefined));
+		own("tasks.setKey", async (p) => {
+			const { id } = named(p);
+			const typed = optional(p, "jiraKey");
+			const issue = typed ? await this.readKey(typed, id) : null;
+			// It may have been deleted while Jira was being asked.
+			const task = found(store.setKey(id, issue), id);
+			this.changed(id);
+			return task;
 		});
 		// The engineer's alone: the extension API has no way to delete a task.
 		own("tasks.delete", (p) => {
-			const id = str(p, "id");
+			const { id } = named(p);
 			const bindings = found(store.deleteTask(id), id);
 			this.rpc.notify("tasks.changed", { id });
 			// Not `task.changed`: a listener to that may expect the task to be there.
@@ -197,42 +246,44 @@ export class Kernel {
 			return { id };
 		});
 		own("tasks.setState", (p) => {
-			const task = found(store.setState(str(p, "id"), oneOf(p, "state", STATES)), str(p, "id"));
-			this.changed(task.id);
+			const { id } = named(p);
+			const task = found(store.setState(id, oneOf(p, "state", STATES)), id);
+			this.changed(id);
 			return task;
 		});
 		own("tasks.bind", (p) => {
-			const task = found(store.bind(str(p, "id"), { kind: kind(p, "kind"), ref: str(p, "ref"), label: typeof p.label === "string" ? p.label : "" }), str(p, "id"));
-			this.changed(task.id);
+			const { id } = named(p);
+			const task = found(store.bind(id, { kind: kind(p, "kind"), ref: str(p, "ref"), label: typeof p.label === "string" ? p.label : "" }), id);
+			this.changed(id);
 			return task;
 		});
 		own("tasks.unbind", (p) => {
-			const task = found(store.unbind(str(p, "id"), kind(p, "kind"), str(p, "ref")), str(p, "id"));
-			this.changed(task.id);
+			const { id } = named(p);
+			const task = found(store.unbind(id, kind(p, "kind"), str(p, "ref")), id);
+			this.changed(id);
 			return task;
 		});
-		own("tasks.addEvent", (p) =>
-			found(
+		own("tasks.addEvent", (p) => {
+			const { id } = named(p);
+			return found(
 				this.addEvent(
-					str(p, "id"),
+					id,
 					{ kind: str(p, "kind"), who: str(p, "who"), text: str(p, "text"), note: typeof p.note === "string" ? p.note : null },
 					kind(p, "source"),
 					{ wake: p.wake === true },
 				),
-				str(p, "id"),
-			),
-		);
+				id,
+			);
+		});
 		own("tasks.settleAsk", (p) => {
-			const id = str(p, "id");
-			found(store.getTask(id), id);
+			const { id } = named(p);
 			if (typeof p.ask !== "number") throw new RpcError(-32602, '"ask" must be a number');
 			if (!store.asks.settleById(id, p.ask)) throw new RpcError(-32004, `No ask ${p.ask} on ${id}`);
 			this.changed(id);
 			return store.getTask(id);
 		});
 		const suggestion = (p: Record<string, unknown>) => {
-			const id = str(p, "id");
-			found(store.getTask(id), id);
+			const { id } = named(p);
 			if (typeof p.suggestion !== "number") throw new RpcError(-32602, '"suggestion" must be a number');
 			const open = store.suggestions.get(id, p.suggestion);
 			if (!open) throw new RpcError(-32004, `No suggestion ${p.suggestion} on ${id}`);
@@ -254,8 +305,7 @@ export class Kernel {
 		own("events.recent", (p) => store.recentEvents(typeof p.limit === "number" ? p.limit : 20));
 		own("events.unread", (p) => store.unreadEvents(typeof p.after === "number" ? p.after : 0));
 		own("tasks.markSeen", (p) => {
-			const id = str(p, "id");
-			found(store.getTask(id), id);
+			const { id } = found(this.find(str(p, "id")), str(p, "id"));
 			// Reading changes no task, so only the app hears of it, and only when something was unread.
 			if (store.markSeen(id, typeof p.upTo === "number" ? p.upTo : undefined)) this.rpc.notify("tasks.changed", { id });
 			return store.getTask(id);
@@ -280,6 +330,13 @@ export class Kernel {
 			tasks: {
 				list: () => store.listTasks(),
 				get: (id) => store.getTask(id),
+				find: (typed) => kernel.find(typed),
+				readKey: (text, own) => kernel.readKey(text, own),
+				setKey: (id, issue) => {
+					const task = store.setKey(id, issue);
+					if (task) kernel.changed(id);
+					return task;
+				},
 				create: (title, state) => {
 					const task = store.createTask(title, state);
 					kernel.changed(task.id);
@@ -340,6 +397,9 @@ export class Kernel {
 			},
 			assistantTools: () => kernel.tools(),
 			sessions: () => kernel.sessions(),
+			registerIssueReader: (read) => {
+				this.issueReader ??= read;
+			},
 			registerSource: (source) => {
 				this.sources.push(source);
 				info.sources.push(source.id);

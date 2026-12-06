@@ -6,7 +6,7 @@ import { statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { VisionAPI } from "../../api.js";
 import { parseSessionName, piSessionsDir } from "../sessions/pi.js";
-import { clip, loadJson, message, param, saveJson } from "../shared.js";
+import { clip, loadJson, message, nameOf, param, saveJson } from "../shared.js";
 import { install, installState, uninstall } from "./install.js";
 import { Link, type LinkedSession } from "./link.js";
 
@@ -59,7 +59,11 @@ export default async function pi(vision: VisionAPI): Promise<void> {
 			said = [{ sessionId: session.id, name: labelOf(session), text, at }, ...said.filter((m) => m.sessionId !== session.id)].slice(0, KEEP);
 			saveJson(saidFile, said);
 			vision.notify("pi.changed", {});
-			return tasks;
+			// The session is told these names.
+			return tasks.map((id) => {
+				const task = vision.tasks.get(id);
+				return task ? nameOf(task) : id;
+			});
 		},
 	});
 
@@ -127,7 +131,9 @@ export default async function pi(vision: VisionAPI): Promise<void> {
 		if (!text) throw new Error("Write a message first.");
 		const session = link.sessions().find((candidate) => candidate.id === sessionId);
 		if (!session) throw new Error("That session is not connected, so nothing was sent.");
-		const from = param(params, "taskId");
+		const typed = param(params, "taskId");
+		// Read before anything goes out, so a key that several tasks have sends nothing.
+		const from = typed ? (vision.tasks.find(typed)?.id ?? typed) : "";
 		const { queued } = await link.send(sessionId, text);
 		const tasks = [...new Set([...(from ? [from] : []), ...tasksOf(session.name)])];
 		const note = `To ${labelOf(session)} · pi.${queued ? " It takes it up when its current run ends." : ""}`;

@@ -173,6 +173,20 @@ export async function smokePi({ call, check, dataDir, agentDir }: Smoke): Promis
 
 	loose.emit("session_shutdown");
 	check("pi: a closed session is no longer connected", await until(async () => !(await connected("stand-in-2"))));
+	// A task named by its key: sent from it, and not at all when two tasks have the key.
+	await call("tasks.setKey", { id: task.id, jiraKey: "PAY-9100" });
+	const keyed = await call<{ tasks: string[] }>("pi.send", { sessionId: "stand-in-1", text: "By key.", taskId: "pay-9100" });
+	check("pi: pi.send takes a task's key and records it under the id", keyed.tasks.join() === task.id && (await flowOf()).flow.at(-1)?.text === "By key.", keyed);
+	const named = await session.tool()?.execute("t3", { text: "Named by key." });
+	check("pi: a session is told the task by its key and id", named?.content[0]?.text.includes(`PAY-9100 (id ${task.id})`) === true, named?.content[0]?.text);
+	const second = await call<Flowed>("tasks.create", { title: "Same key" });
+	await call("tasks.setKey", { id: second.id, jiraKey: "PAY-9100" });
+	const had = session.got.length;
+	const twice = await refused(call("pi.send", { sessionId: "stand-in-1", text: "Which one?", taskId: "PAY-9100" }));
+	check("pi: a key two tasks have sends nothing", twice.includes("is the key of several tasks") && session.got.length === had, twice);
+	await call("tasks.delete", { id: second.id });
+	await call("tasks.setKey", { id: task.id, jiraKey: "" });
+
 	const gone = await refused(call("pi.send", { sessionId: "stand-in-2", text: "hello?" }));
 	check("pi: and takes nothing", gone === "That session is not connected, so nothing was sent.", gone);
 

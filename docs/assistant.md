@@ -28,8 +28,12 @@ that cannot be read, comes back as a plain sentence.
 **What a tool reads goes to the AI service you connected**, as your messages do. `read_session` leaves out what a
 session's own tools printed, which holds file contents and sometimes secrets.
 
-Besides these it has two tools that change something, and only inside Vision: `create_task` (a title, and the Jira
-issue or merge request to bind) and `set_task_state`.
+Besides these it has three tools that change something, and only inside Vision: `create_task` (a title, and the Jira
+issue, by key or link, or the merge request to bind), `set_task_state`, and `set_task_key` (gives a task its Jira key,
+changes it, or with an empty string removes it). They run without asking, and send nothing to any service.
+
+It names a task by its key, with the id beside it when they differ (`SAS-5555 (id T-9)`), and its task tools take
+either. A key that several tasks share gets the list of them back.
 
 ## Tool calls in the chat
 

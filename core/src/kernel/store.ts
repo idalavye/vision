@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { type Ask, Asks } from "./asks.js";
+import { keyBinding, shownKey } from "./keys.js";
 import { type Suggestion, Suggestions } from "./suggestions.js";
 
 export type TaskState = "waiting" | "later" | "done";
@@ -38,6 +39,8 @@ export interface FlowEvent {
 
 export interface TaskSummary {
 	id: string;
+	/** What a person sees and types for it: its Jira issue's key, or the id when it binds none (./keys.ts). */
+	key: string;
 	title: string;
 	state: TaskState;
 	last: string;
@@ -177,14 +180,16 @@ export class Store {
 	}
 
 	private summary(row: TaskRow): TaskSummary {
+		const bindings = this.bindingsOf(row.id);
 		return {
 			id: row.id,
+			key: shownKey(row.id, bindings),
 			title: row.title,
 			state: row.state,
 			last: row.last,
 			createdAt: row.created_at,
 			updatedAt: row.updated_at,
-			bindings: this.bindingsOf(row.id),
+			bindings,
 			asks: this.asks.openOf(row.id),
 			waitingBy: row.state === "waiting" ? this.asks.waitingBy(row.id) : null,
 			unread: this.unreadCount(row.id),
@@ -209,6 +214,57 @@ export class Store {
 		if (!row) return undefined;
 		const events = this.db.prepare(`SELECT ${EVENT_COLUMNS} FROM events WHERE task_id = ? ORDER BY id`).all(id) as unknown as EventRow[];
 		return { ...this.summary(row), flow: events.map((event) => readEvent(event)) };
+	}
+
+	/**
+	 * The ids of the tasks a person means by what they typed, in any case: the task with that id, or else every task
+	 * whose key it is, oldest first. More than one is the caller's to report, never to pick from.
+	 */
+	findIds(typed: string): string[] {
+		const wanted = typed.trim().toUpperCase();
+		if (this.db.prepare("SELECT 1 FROM tasks WHERE id = ?").get(wanted)) return [wanted];
+		const rows = this.db.prepare("SELECT task_id, kind, ref, label FROM bindings WHERE kind = 'jira' ORDER BY rowid").all() as unknown as (Binding & {
+			task_id: string;
+		})[];
+		const byTask = new Map<string, Binding[]>();
+		for (const row of rows) byTask.set(row.task_id, [...(byTask.get(row.task_id) ?? []), row]);
+		return [...byTask]
+			.filter(([id, bindings]) => shownKey(id, bindings) === wanted)
+			.map(([id]) => id)
+			.sort((a, b) => Number(a.slice(2)) - Number(b.slice(2)));
+	}
+
+	/**
+	 * Gives a task its key, changes it, or with null takes it away. A change takes the old issue's place among the
+	 * bindings, so the new one is the first and gives the key; every other binding stays.
+	 */
+	setKey(id: string, issue: { ref: string; label: string } | null): Task | undefined {
+		const task = this.getTask(id);
+		if (!task) return undefined;
+		const old = keyBinding(task.bindings);
+		if (!issue) return old ? this.unbind(id, old.kind, old.ref) : task;
+		if (!old) return this.bind(id, { kind: "jira", ref: issue.ref, label: issue.label });
+		const same = (binding: Binding) => binding.kind === "jira" && binding.ref.toUpperCase() === issue.ref.toUpperCase();
+		const moved = !same(old);
+		// The task may bind the new issue already, further down: that binding moves up rather than being doubled.
+		const twin = task.bindings.find((binding) => binding !== old && same(binding));
+		const label = issue.label || (moved ? (twin?.label ?? "") : old.label);
+		this.db.exec("BEGIN");
+		try {
+			if (twin) this.db.prepare("DELETE FROM bindings WHERE task_id = ? AND kind = 'jira' AND ref = ?").run(id, twin.ref);
+			this.db.prepare("UPDATE bindings SET ref = ?, label = ? WHERE task_id = ? AND kind = 'jira' AND ref = ?").run(issue.ref, label, id, old.ref);
+			this.db.exec("COMMIT");
+		} catch (error) {
+			this.db.exec("ROLLBACK");
+			throw error;
+		}
+		if (moved) {
+			// As if the old one had been unbound: what was asked or suggested because of it no longer applies.
+			this.asks.unbound(id, "jira", old.ref);
+			this.suggestions.unbound(id, "jira", old.ref);
+		}
+		this.suggestions.bound(id, "jira", issue.ref);
+		return this.getTask(id);
 	}
 
 	createTask(title: string, state: TaskState = "later"): Task {

@@ -608,7 +608,8 @@ final class AppModel {
             let recent = (task.flow ?? []).suffix(6).map { "\($0.who): \($0.text)" }.joined(separator: "\n")
             let bound = task.bindings.map { "\($0.kind.rawValue) \($0.ref) (\($0.label))" }.joined(separator: ", ")
             let said = text.isEmpty ? "The engineer sent \(count) without any words." : "The engineer says: \(text)"
-            let prompt = "About task \(task.id) “\(task.title)”. Bound: \(bound). Recent events:\n\(recent)\n\n\(said)"
+            let named = task.key == task.id ? task.id : "\(task.key) (id \(task.id))"
+            let prompt = "About task \(named) “\(task.title)”. Bound: \(bound). Recent events:\n\(recent)\n\n\(said)"
             let answer: Answer = try await core.call("chat.send", chatParams(prompt, images))
             var answered: [String: JSON] = ["id": .string(task.id), "kind": "Answer", "source": "vision", "who": "Vision", "text": .string(answer.text)]
             // So you can see whether it looked before it answered.
@@ -644,18 +645,31 @@ final class AppModel {
         }
     }
 
-    /// `binding` is what the task starts out bound to, when it was made from a link or a key.
-    func createTask(_ title: String, binding: NewTaskDraft.Found? = nil) async {
+    /// `binding` is what the task starts out bound to, when it was made from a link or a key; `jiraKey` is what was
+    /// typed in the "Jira key" field. Returns why nothing was created, or nil.
+    @discardableResult
+    func createTask(_ title: String, binding: NewTaskDraft.Found? = nil, jiraKey: String = "") async -> String? {
+        var refused: String?
         await run { core in
-            let task: VTask = try await core.call("tasks.create", ["title": .string(title)])
+            var params: [String: JSON] = ["title": .string(title)]
+            if !jiraKey.isEmpty { params["jiraKey"] = .string(jiraKey) }
+            let task: VTask
+            do {
+                task = try await core.call("tasks.create", params)
+            } catch {
+                refused = error.localizedDescription
+                throw error
+            }
             // Neither the last task's trouble nor its flow belongs on the new one.
             self.taskProblem = nil
             self.current = task
             self.route = .task(task.id)
+            // Bound after the key, so the key stays the task's name.
             if let binding {
                 let _: VTask = try await core.call("tasks.bind", ["id": .string(task.id), "kind": .string(binding.kind.rawValue), "ref": .string(binding.ref), "label": .string(binding.label)])
             }
         }
+        return refused
     }
 
     func setState(_ id: String, _ state: TaskState) async {

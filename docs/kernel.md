@@ -36,6 +36,14 @@ a new version of the app is not the core's job: see [updates.md](updates.md).
 **Task.** The core item. Its id is `T-<n>`, issued once and never reused. A task has a title, a state (`waiting`,
 `later` or `done`), and a `last` line: the newest event, as `Kind: text`.
 
+**Key.** What a person calls a task. A task summary carries it as `key`: the ref of its first `jira` binding that is
+shaped like an issue key, in upper case, otherwise its id. A link bound as written, or a ref such as `T-3`, is never a
+key. The app shows `key` and never works it out. The stored id does not change: bindings, events, sessions, webhooks and
+files go on using `T-<n>`, and lists still sort by its number.
+
+Where a person types a task's id, its key works too, without regard to case. An exact id wins. Two tasks may share a
+key; asking by it then fails with a sentence that lists them, and nothing is picked.
+
 **Deleting.** Only the engineer deletes a task (`tasks.delete`, from the app's "…" menu or a task row's menu, after a
 confirmation). Everything the store keeps for it goes in one transaction: its bindings, events, asks, suggestions
 (dismissed ones too), what had been seen and who moved it to waiting. Every such table references `tasks` (`wakes`
@@ -147,9 +155,11 @@ concurrently and each reply carries its request's `id`.
 | `sources.list` | | `[{ id, label, on, detail }]`, one per registered source |
 | `tasks.list` | | Task summaries (each with its `unread` count), newest change first |
 | `tasks.get` | `id` | The task with its `flow` |
-| `tasks.create` | `title`, `state?` | The new task |
+| `tasks.create` | `title`, `state?`, `jiraKey?` | The new task. `jiraKey` is an issue key or link and becomes a `jira` binding. Text that is neither creates nothing. |
 | `tasks.setState` | `id`, `state` | The task |
 | `tasks.delete` | `id` | `{ id }`. Removes the task and everything kept for it. Extensions cannot call this. |
+| `tasks.readKey` | `jiraKey`, `id?` | `{ ref, label, title, shared }`: what the text names, and the other tasks (not `id`) that already go by it. Changes nothing. |
+| `tasks.setKey` | `id`, `jiraKey` | The task. Changes the binding its key comes from, or adds one; `""` removes it. Other bindings stay. Nothing is written to Jira. |
 | `tasks.bind` | `id`, `kind`, `ref`, `label?` | The task |
 | `tasks.unbind` | `id`, `kind`, `ref` | The task |
 | `tasks.addEvent` | `id`, `kind`, `source`, `who`, `text`, `note?`, `wake?` | The task |
@@ -218,6 +228,7 @@ Extensions may send their own with `vision.notify`.
 | `-32601` | Unknown method. |
 | `-32602` | A parameter is missing or has the wrong shape. |
 | `-32004` | No such task. |
+| `-32005` | The key belongs to several tasks. The message lists them. |
 | `-32003` | `dev.seed` on a store that already has tasks. |
 | `-32000` | An extension's method threw. The message is the error's message. |
 

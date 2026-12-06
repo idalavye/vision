@@ -11,7 +11,7 @@ enum DeleteConfirmation {
     static func alert(for task: VTask) -> NSAlert {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Delete \(task.id) “\(task.title)”?"
+        alert.messageText = "Delete \(task.key) “\(task.title)”?"
         alert.informativeText = "Its flow, bindings and asks are removed from Vision. Nothing is deleted in Jira, GitLab or Slack. This cannot be undone."
         let delete = alert.addButton(withTitle: "Delete")
         delete.hasDestructiveAction = true
@@ -29,6 +29,7 @@ struct TaskMoreMenu: View {
 
     var body: some View {
         Menu {
+            CopyKeyButton(key: task.key)
             DeleteTaskButton(task: task)
         } label: {
             Image(systemName: "ellipsis")
@@ -46,7 +47,7 @@ struct TaskMoreMenu: View {
     }
 }
 
-/// The one item of the "…" menu and of a task row's context menu.
+/// In the "…" menu and in a task row's context menu.
 struct DeleteTaskButton: View {
     @Environment(AppModel.self) private var model
     let task: VTask

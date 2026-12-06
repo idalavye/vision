@@ -111,8 +111,8 @@ extension AppModel {
         case .sessions: "Sessions"
         case .watching: "Watching"
         case .setup: "Settings"
-        case .task(let id): id
-        case .review(let id, _): "\(id) threads"
+        case .task(let id): key(of: id)
+        case .review(let id, _): "\(key(of: id)) threads"
         }
     }
 }
