@@ -8,6 +8,8 @@ short `- ` line per change. `scripts/bump-version.mjs` turns Unreleased into the
 
 ## Unreleased
 
+- Fixed: the notch panel is sized from your screen's own notch instead of fixed numbers, and is a pill as tall as the menu bar where there is none.
+
 ## 0.4.0 - 2026-12-05
 
 - The assistant can start a task when you ask, bound to its Jira issue or merge request.

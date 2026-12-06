@@ -211,17 +211,8 @@ enum Snapshotter {
             try? await Task.sleep(for: .milliseconds(600))
             write(host.superview ?? host, to: folder.appendingPathComponent("home-folded-\(suffix).png"))
             model.railCollapsed = false
-
-            for open in [false, true] {
-                let panel = NSWindow(contentRect: CGRect(origin: .zero, size: NotchPanel.size), styleMask: [.borderless], backing: .buffered, defer: false)
-                panel.appearance = NSAppearance(named: appearance)
-                panel.backgroundColor = .windowBackgroundColor
-                let notch = NSHostingView(rootView: NotchView(startOpen: open).environment(model))
-                panel.contentView = notch
-                try? await Task.sleep(for: .milliseconds(700))
-                write(notch, to: folder.appendingPathComponent("notch-\(open ? "open" : "idle")-\(suffix).png"))
-            }
         }
+        await notch(to: folder, model: model)
         await homeMark(to: folder, model: model)
         await history(to: folder, model: model)
         await updates(to: folder, model: model)
