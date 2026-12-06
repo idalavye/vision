@@ -46,6 +46,11 @@ struct Release: Codable, Equatable, Sendable {
     var dmgName: String
     var dmg: URL
     var sums: URL
+    /// The same app as a zip, which Vision can put into place itself. Without one there is only the disk image.
+    var zip: URL?
+
+    /// Named from the version, like the disk image.
+    var zipName: String { "Vision-\(version)-arm64.zip" }
 }
 
 /// Why a check or a download failed, as one sentence for the engineer.
@@ -61,6 +66,7 @@ struct UpdateFailure: LocalizedError, Equatable, Sendable {
     static func incomplete(_ version: String) -> UpdateFailure { UpdateFailure(sentence: "Vision \(version) is out, but its disk image is not published yet.") }
     static let mismatch = UpdateFailure(sentence: "The download did not match the release's checksum, so Vision deleted it.")
     static let unlisted = UpdateFailure(sentence: "The release's checksum list does not name the disk image, so nothing was downloaded.")
+    static let unlistedZip = UpdateFailure(sentence: "The release's checksum list does not name the new version, so nothing was downloaded.")
 }
 
 /// Where releases are asked for. The default is GitHub; a test puts a stand-in on this computer here.
@@ -130,7 +136,7 @@ struct UpdateSource: Sendable {
         let name = "Vision-\(version)-arm64.dmg"
         func asset(_ name: String) -> URL? { answer.assets.first { $0.name == name }.map(\.browser_download_url).flatMap { trusts($0) ? $0 : nil } }
         guard let dmg = asset(name), let sums = asset("SHA256SUMS.txt") else { throw UpdateFailure.incomplete(version.description) }
-        return Release(version: version.description, notes: Self.notes(from: answer.body ?? ""), dmgName: name, dmg: dmg, sums: sums)
+        return Release(version: version.description, notes: Self.notes(from: answer.body ?? ""), dmgName: name, dmg: dmg, sums: sums, zip: asset("Vision-\(version)-arm64.zip"))
     }
 
     /// The release's own lines: GitHub appends its "Full Changelog" link and list of pull requests after them.
@@ -147,35 +153,48 @@ struct UpdateSource: Sendable {
     /// Fetches the disk image into `folder` and checks it against the release's SHA256SUMS.txt. A file that does not
     /// match is deleted. `progress` runs from 0 to 1.
     func download(_ release: Release, into folder: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
-        guard trusts(release.dmg), trusts(release.sums) else { throw UpdateFailure.unreadable }
-        let list = String(decoding: try await fetch(release.sums), as: UTF8.self)
+        var (target, fresh) = try await checked(release.dmgName, from: release.dmg, sums: release.sums, into: folder, unlisted: .unlisted, progress: progress)
+        if fresh { Self.quarantine(&target, from: release.dmg) }
+        return target
+    }
+
+    /// The zip, checked the same way. It is not quarantined: the mark would pass to the app inside it and macOS would
+    /// ask about it on opening. Vision checks that app's signature and notarization itself (UpdateInstall.swift).
+    func downloadZip(_ release: Release, into folder: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+        guard let zip = release.zip else { throw UpdateFailure.unreadable }
+        return try await checked(release.zipName, from: zip, sums: release.sums, into: folder, unlisted: .unlistedZip, progress: progress).file
+    }
+
+    /// `fresh`: fetched now, not found already whole in the folder.
+    private func checked(_ name: String, from url: URL, sums: URL, into folder: URL, unlisted: UpdateFailure, progress: @escaping @Sendable (Double) -> Void) async throws -> (file: URL, fresh: Bool) {
+        guard trusts(url), trusts(sums) else { throw UpdateFailure.unreadable }
+        let list = String(decoding: try await fetch(sums), as: UTF8.self)
         let expected = list.split(whereSeparator: \.isNewline).compactMap { line -> String? in
             let parts = line.split(separator: " ", omittingEmptySubsequences: true)
-            guard parts.count == 2, parts[1].drop(while: { $0 == "*" }) == release.dmgName[...] else { return nil }
+            guard parts.count == 2, parts[1].drop(while: { $0 == "*" }) == name[...] else { return nil }
             return parts[0].lowercased()
         }.first
-        guard let expected else { throw UpdateFailure.unlisted }
+        guard let expected else { throw unlisted }
 
         let files = FileManager.default
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
-        var target = folder.appendingPathComponent(release.dmgName)
+        var target = folder.appendingPathComponent(name)
         // Fetched before and still whole: there is nothing to fetch again.
-        if (try? Self.sha256(of: target)) == expected { return target }
+        if (try? Self.sha256(of: target)) == expected { return (target, false) }
 
-        let partial = folder.appendingPathComponent("\(release.dmgName).\(UUID().uuidString.prefix(8)).download")
+        let partial = folder.appendingPathComponent("\(name).\(UUID().uuidString.prefix(8)).download")
         defer { try? files.removeItem(at: partial) }
-        try await FileFetch(to: partial, progress: progress).run(release.dmg)
+        try await FileFetch(to: partial, progress: progress).run(url)
         guard try Self.sha256(of: partial) == expected else { throw UpdateFailure.mismatch }
 
         // A file of that name that is not this one stays as it is.
         var copy = 2
         while files.fileExists(atPath: target.path) {
-            target = folder.appendingPathComponent("\(release.dmgName.dropLast(4)) \(copy).dmg")
+            target = folder.appendingPathComponent("\((name as NSString).deletingPathExtension) \(copy).\((name as NSString).pathExtension)")
             copy += 1
         }
         try files.moveItem(at: partial, to: target)
-        Self.quarantine(&target, from: release.dmg)
-        return target
+        return (target, true)
     }
 
     /// Marked as a browser marks what it downloads, so Gatekeeper checks the signature and notarization on opening.

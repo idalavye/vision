@@ -67,10 +67,8 @@ private struct Fitting<Content: View>: View {
 struct UpdateSheet: View {
     @Environment(UpdateCenter.self) private var updates
 
-    private var busy: Bool {
-        if case .running = updates.download { return true }
-        return false
-    }
+    /// The disk image takes over once it was asked for, and is all there is when Vision cannot install by itself.
+    private var diskImage: Bool { updates.download != .idle || !updates.canInstall }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -82,35 +80,125 @@ struct UpdateSheet: View {
                 Fitting {
                     NoteLines(lines: release.notes.isEmpty ? ["No notes came with this release."] : release.notes.split(separator: "\n").map(String.init))
                 }
-                state
-                buttons
+                if diskImage {
+                    imageState
+                    imageButtons
+                } else {
+                    installState
+                    installButtons
+                }
             }
         }
         .padding(20)
         .frame(width: 440)
         .background(P.bg)
         .foregroundStyle(P.text)
-        .onExitCommand { updates.sheet = nil }
+        .onExitCommand { updates.installLater() }
     }
 
-    @ViewBuilder private var state: some View {
-        switch updates.download {
-        case .idle:
-            Text("Download saves the disk image to your Downloads folder, checks it and opens it.").font(.vMeta).foregroundStyle(P.textSecondary)
-        case .running(let value):
-            VStack(alignment: .leading, spacing: 4) {
-                ProgressView(value: value).tint(P.primary).accessibilityLabel("Download")
-                Text("Downloading… \(Int(value * 100))%").font(.vMeta.monospacedDigit()).foregroundStyle(P.textSecondary)
-            }
-        case .done:
-            Text("Downloaded and matched against the release's checksum. Quit Vision, then drag the new one to Applications.")
-                .font(.vMeta).foregroundStyle(P.success).fixedSize(horizontal: false, vertical: true)
-        case .failed(let sentence):
-            Text(sentence).font(.vMeta).foregroundStyle(P.caution).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+    private func line(_ text: String, _ color: Color = P.textSecondary) -> some View {
+        Text(text).font(.vMeta).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// For what cannot say how far it is.
+    private func working(_ text: String) -> some View {
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small).accessibilityHidden(true)
+            Text(text).font(.vMeta).foregroundStyle(P.textSecondary)
         }
     }
 
-    private var buttons: some View {
+    private func progress(_ value: Double, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ProgressView(value: value).progressViewStyle(.linear).tint(P.primary).accessibilityLabel(text)
+            Text(text).font(.vMeta.monospacedDigit()).foregroundStyle(P.textSecondary)
+        }
+    }
+
+    // MARK: Install and relaunch
+
+    @ViewBuilder private var installState: some View {
+        switch updates.install {
+        case .idle:
+            line("Vision downloads the new version, checks it and opens it again. You do not have to drag anything.")
+        case .downloading(let value):
+            progress(value, "Downloading… \(Int(value * 100))%")
+        case .checking:
+            working("Checking the new version…")
+        case .ready:
+            line("Downloaded and checked. It is ready to install.", P.success)
+        case .asks(let reasons):
+            VStack(alignment: .leading, spacing: 4) {
+                line("Downloaded and checked. Vision has to quit to install it.", P.success)
+                ForEach(reasons, id: \.self) { line($0, P.caution) }
+            }
+        case .installing:
+            working("Restarting Vision…")
+        case .failed(let sentence):
+            line(sentence, P.caution).textSelection(.enabled)
+        }
+    }
+
+    private var installButtons: some View {
+        HStack(spacing: 8) {
+            if case .asks = updates.install {
+                Spacer()
+                Button("Later") { updates.installLater() }.buttonStyle(ActionButtonStyle()).keyboardShortcut(.cancelAction)
+                // Not the default: Return must not throw work away.
+                Button("Install now") { updates.installNow() }.buttonStyle(ActionButtonStyle(primary: true))
+            } else if updates.install != .installing {
+                // After a failure the room goes to the disk image.
+                if updates.skipped != updates.available?.version, !retry {
+                    Button("Skip this version") { updates.skip() }.buttonStyle(QuietButtonStyle()).padding(.leading, -8)
+                }
+                Spacer()
+                if retry {
+                    Button("Open disk image") { updates.startDownload() }.buttonStyle(ActionButtonStyle())
+                }
+                if updates.install.underway {
+                    Button("Cancel") { updates.cancelInstall() }.buttonStyle(ActionButtonStyle())
+                }
+                Button("Later") { updates.installLater() }.buttonStyle(ActionButtonStyle()).keyboardShortcut(.cancelAction)
+                if !updates.install.underway {
+                    Button(retry ? "Try again" : "Install and relaunch") { updates.installAndRelaunch() }
+                        .buttonStyle(ActionButtonStyle(primary: true))
+                        .keyboardShortcut(.defaultAction)
+                }
+            }
+        }
+        // The same height with and without buttons, so the sheet does not jump as Vision goes.
+        .frame(minHeight: 30)
+    }
+
+    private var retry: Bool {
+        if case .failed = updates.install { return true }
+        return false
+    }
+
+    // MARK: The disk image
+
+    private var downloading: Bool {
+        if case .running = updates.download { return true }
+        return false
+    }
+
+    @ViewBuilder private var imageState: some View {
+        switch updates.download {
+        case .idle:
+            VStack(alignment: .leading, spacing: 4) {
+                if updates.available?.zip != nil, let obstacle = updates.obstacle { line(obstacle, P.caution) }
+                line("Download saves the disk image to your Downloads folder, checks it and opens it.")
+            }
+        case .running(let value):
+            progress(value, "Downloading… \(Int(value * 100))%")
+        case .done:
+            line("Downloaded and matched against the release's checksum. Quit Vision, then drag the new one to Applications.", P.success)
+        case .failed(let sentence):
+            line(sentence, P.caution).textSelection(.enabled)
+        }
+    }
+
+    private var imageButtons: some View {
         HStack(spacing: 8) {
             if case .done(let file) = updates.download {
                 Spacer()
@@ -121,11 +209,11 @@ struct UpdateSheet: View {
                     Button("Skip this version") { updates.skip() }.buttonStyle(QuietButtonStyle()).padding(.leading, -8)
                 }
                 Spacer()
-                if busy {
+                if downloading {
                     Button("Cancel download") { updates.cancelDownload() }.buttonStyle(ActionButtonStyle())
                 }
                 Button("Later") { updates.sheet = nil }.buttonStyle(ActionButtonStyle()).keyboardShortcut(.cancelAction)
-                if !busy {
+                if !downloading {
                     Button(updates.download == .idle ? "Download" : "Try again") { updates.startDownload() }
                         .buttonStyle(ActionButtonStyle(primary: true))
                         .keyboardShortcut(.defaultAction)
@@ -185,6 +273,16 @@ struct UpdateRows: View {
     private var status: String {
         guard works else { return "This is a development build; it does not check for updates." }
         if updates.checking { return "Checking…" }
+        if let version = updates.available?.version {
+            switch updates.install {
+            case .downloading(let value): return "Downloading Vision \(version)… \(Int(value * 100))%"
+            case .checking: return "Checking Vision \(version)…"
+            case .ready, .asks: return "Vision \(version) is downloaded and ready to install."
+            case .installing: return "Restarting Vision…"
+            case .failed(let sentence): return sentence
+            case .idle: break
+            }
+        }
         guard let when = updates.lastChecked else { return "Not checked yet." }
         let ago = when.timeIntervalSinceNow > -60 ? "just now" : when.formatted(.relative(presentation: .named))
         return [updates.result, "Checked \(ago)."].compactMap { $0 }.joined(separator: " ")

@@ -87,7 +87,7 @@ Release adlarını değiştirme: uygulama güncellemeyi `vX.Y.Z` etiketinden, `V
 3. AI anahtarını ilk kaydettiğinde ya da okuduğunda macOS Keychain için sorarsa **Always Allow**'u seç. Sonraki sürümler aynı imzayı taşıdığı için yeniden sormaz.
 4. Verilerin `~/.vision` klasöründedir ve sürümler arasında yerinde kalır.
 
-Yeni sürüm çıktığında Vision haber verir (üst çubukta küçük bir ok ve bir macOS bildirimi). **Download** diski İndirilenler klasörüne indirir, `SHA256SUMS.txt` ile karşılaştırır ve açar; Vision'dan çıkıp yenisini Applications'a sürüklersin. Vision kendi üzerine kurmaz (bölüm 8). Ayrıntılar: [docs/updates.md](docs/updates.md).
+Yeni sürüm çıktığında Vision haber verir (üst çubukta küçük bir ok ve bir macOS bildirimi). **Install and relaunch** zip'i indirir, `SHA256SUMS.txt`, imza ve notarization ile doğrular, kurulu uygulamanın yerine koyar ve yeniden açar. Vision yerine yazamıyorsa (örneğin doğrudan disk imajından çalışıyorsa) nedenini söyler ve disk imajını indirmeyi önerir. Ayrıntılar: [docs/updates.md](docs/updates.md).
 
 ## 6. Paketi kendi Mac'inde denemek
 
@@ -119,6 +119,6 @@ Uygulama ikonu `app/Resources/AppIcon.icns` dosyasıdır ve uygulamanın kendi �
 ## 8. Puddle Desktop'tan farkları
 
 - **Aynı depoda yayınlanır.** Puddle'ın kaynağı özel olduğu için ayrı bir açık depoya yayınlıyordu; Vision'ın deposu açık, ayrı depo ve `RELEASES_TOKEN` yok.
-- **Yerinde güncelleme yok.** Puddle kurulu kopyaları kendisi günceller; Vision yalnızca haber verir, diski indirip doğrular ve açar. Sürüklemeyi sen yaparsın.
+- **Güncelleme kendiliğinden yapılmaz.** Vision yalnızca sen **Install and relaunch** dediğinde kurar; ayrı bir güncelleme kütüphanesi ya da arka plan hizmeti yok. Kurulum için release'de zip'in ve onun `SHA256SUMS.txt` satırının bulunması gerekir.
 - **electron-builder yok.** İmza ve notarization doğrudan `codesign` ve `notarytool` ile `app/scripts/package.sh` içinde yapılır.
 - **Uygulama kimliği `com.idalavye.vision`.** İlk sürümden sonra değiştirme: Keychain izinleri ve macOS'un uygulamayı tanıması buna bağlıdır. Değiştireceksen ilk sürümden önce `app/scripts/package.sh` içinde değiştir.

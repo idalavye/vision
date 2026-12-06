@@ -56,6 +56,8 @@ final class AppModel {
     var problem: String?
     /// Why the last question about a task got no answer.
     var taskProblem: String?
+    /// Questions about a task still waiting for their answer.
+    @ObservationIgnored var questionsUnderway = 0
     var loaded = false
 
     /// The chat model in use, as `provider/modelId`.
@@ -594,6 +596,8 @@ final class AppModel {
             var tools: [ToolCall]?
         }
         taskProblem = nil
+        questionsUnderway += 1
+        defer { questionsUnderway -= 1 }
         do {
             let count = "\(images.count) image\(images.count == 1 ? "" : "s")"
             var event: [String: JSON] = ["id": .string(task.id), "kind": "Note", "source": "you", "who": "You", "text": .string(text.isEmpty ? "Sent \(count)." : text)]

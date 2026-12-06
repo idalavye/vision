@@ -31,8 +31,9 @@ Download `Vision-<version>-arm64.dmg` from [the latest release](https://github.c
 open it and drag Vision to Applications. The app carries its core and a Node runtime inside it, so there is nothing
 else to install. Your data lives in `~/.vision`.
 
-Vision says when a newer version is out and can download it for you; you still drag it to Applications. What changed
-is in [CHANGELOG.md](CHANGELOG.md), and [docs/updates.md](docs/updates.md) says what the check sends: only the request.
+Vision says when a newer version is out, and "Install and relaunch" downloads it, checks it and opens it in place of the
+old one. What changed is in [CHANGELOG.md](CHANGELOG.md), and [docs/updates.md](docs/updates.md) says what the check
+sends (only the request) and what is verified before anything is replaced.
 
 Design: [mockups](https://claude.ai/artifact/JwjMhqMhm1QxwX6gGuLeTy) ·
 [clickable prototype](https://claude.ai/artifact/UXRsmmfXdnVeZRcRFTPd32)

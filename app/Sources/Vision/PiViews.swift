@@ -68,6 +68,7 @@ struct PromptBox: View {
                     .overlay(RoundedRectangle(cornerRadius: P.Radius.sm).strokeBorder(focused ? P.primary : P.border))
                     .focused($focused)
                     .onSubmit(send)
+                    .holdsUnsent(!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button(busy ? "Sending…" : "Send", action: send).buttonStyle(ActionButtonStyle(primary: true)).disabled(busy)
                 Button("Close", action: close).buttonStyle(QuietButtonStyle())
             }

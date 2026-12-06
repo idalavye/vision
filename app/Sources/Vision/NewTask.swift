@@ -198,6 +198,7 @@ struct NewTaskPopover: View {
                 .focused($focused)
                 .onSubmit(submit)
                 .accessibilityLabel("Task title, link or issue key")
+                .holdsUnsent(!draft.typed.isEmpty)
             switch draft.lookup {
             case .none:
                 EmptyView()

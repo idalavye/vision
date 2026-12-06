@@ -302,6 +302,7 @@ struct Composer: View {
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { top = $0 }
+        .holdsUnsent(!attached.images.isEmpty || (!SlashCommand.isCommand(text) && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
         .onChange(of: text) { slash.typed(text) }
         .onChange(of: menu?.id, initial: true) { menu?.opened(model) }
         .onAppear { if autofocus { focused = true } }
@@ -1028,6 +1029,7 @@ struct TasksView: View {
                 if adding {
                     HStack(spacing: 8) {
                         PlainField(prompt: "What is the work?", text: $title, onSubmit: create)
+                            .holdsUnsent(!title.trimmingCharacters(in: .whitespaces).isEmpty)
                         Button("Create", action: create).buttonStyle(ActionButtonStyle(primary: true))
                         Button("Cancel") { adding = false }.buttonStyle(QuietButtonStyle())
                     }

@@ -53,7 +53,7 @@ describe("the update check", { skip }, () => {
 				response.end(typeof stand.latest === "string" ? stand.latest : JSON.stringify(stand.latest));
 			} else if (request.url === "/files/SHA256SUMS.txt") {
 				response.end(stand.sums ?? `${"0".repeat(64)}  Vision-0.1.10-arm64.zip\n${sum}  Vision-0.1.10-arm64.dmg\n`);
-			} else if (request.url?.endsWith(".dmg")) {
+			} else if (request.url?.endsWith(".dmg") || request.url?.endsWith(".zip")) {
 				response.writeHead(200, { "content-length": image.length });
 				response.end(stand.image ?? image);
 			} else {
@@ -175,6 +175,16 @@ describe("the update check", { skip }, () => {
 		assert.match(result.error, /did not match.*deleted/);
 		assert.equal(result.file, undefined);
 		assert.deepEqual(readdirSync(into), []);
+	});
+
+	test("the zip is checked the same way, and left unmarked for Vision's own check", async (t) => {
+		const into = folder(t);
+		const sums = `${sum}  Vision-0.1.10-arm64.zip\n`;
+		const result = await ask("0.1.9", { latest: release("v0.1.10"), sums }, "--download", into, "--zip");
+		assert.ok(result.file.endsWith("Vision-0.1.10-arm64.zip"), result.error);
+		assert.throws(() => execFileSync("xattr", ["-p", "com.apple.quarantine", result.file], { stdio: "ignore" }));
+		const other = await ask("0.1.9", { latest: release("v0.1.10"), sums, image: Buffer.alloc(image.length, "tamper") }, "--download", folder(t), "--zip");
+		assert.match(other.error, /did not match.*deleted/);
 	});
 
 	test("another file of the same name is left alone", async (t) => {
