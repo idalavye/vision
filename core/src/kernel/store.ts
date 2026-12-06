@@ -16,6 +16,11 @@ export interface Binding {
 	ref: string;
 	/** Short state shown beside it: "In Review", "pipeline failed", "thread, always", "pi". */
 	label: string;
+	/**
+	 * The thing's own page on the web, when whoever owns the kind knows it. Absent otherwise: a binding made before
+	 * pages were kept, a service not connected yet, or a thing with no page (a session).
+	 */
+	url?: string;
 }
 
 export interface FlowEvent {
@@ -83,6 +88,7 @@ CREATE TABLE IF NOT EXISTS bindings (
 	kind TEXT NOT NULL,
 	ref TEXT NOT NULL,
 	label TEXT NOT NULL DEFAULT '',
+	url TEXT,
 	PRIMARY KEY (task_id, kind, ref)
 );
 CREATE TABLE IF NOT EXISTS events (
@@ -136,6 +142,7 @@ export class Store {
 		this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
 		this.db.exec(SCHEMA);
 		this.addMissingColumn("events", "detail", "TEXT");
+		this.addMissingColumn("bindings", "url", "TEXT");
 		this.asks = new Asks(this.db);
 		// A task with no mark yet (from before marks were kept) starts read, so an update does not light everything up.
 		this.db.exec("INSERT OR IGNORE INTO seen (task_id, event_id) SELECT t.id, COALESCE((SELECT MAX(id) FROM events WHERE task_id = t.id), 0) FROM tasks t");
@@ -163,7 +170,10 @@ export class Store {
 	}
 
 	private bindingsOf(id: string): Binding[] {
-		return this.db.prepare("SELECT kind, ref, label FROM bindings WHERE task_id = ? ORDER BY rowid").all(id) as unknown as Binding[];
+		const rows = this.db.prepare("SELECT kind, ref, label, url FROM bindings WHERE task_id = ? ORDER BY rowid").all(id) as unknown as (Omit<Binding, "url"> & {
+			url: string | null;
+		})[];
+		return rows.map(({ url, ...binding }) => (url ? { ...binding, url } : binding));
 	}
 
 	private summary(row: TaskRow): TaskSummary {
@@ -227,11 +237,12 @@ export class Store {
 
 	bind(id: string, binding: Binding): Task | undefined {
 		if (!this.getTask(id)) return undefined;
+		// Binding again without an address keeps the one already known.
 		this.db
 			.prepare(
-				"INSERT INTO bindings (task_id, kind, ref, label) VALUES (?, ?, ?, ?) ON CONFLICT (task_id, kind, ref) DO UPDATE SET label = excluded.label",
+				"INSERT INTO bindings (task_id, kind, ref, label, url) VALUES (?, ?, ?, ?, ?) ON CONFLICT (task_id, kind, ref) DO UPDATE SET label = excluded.label, url = COALESCE(excluded.url, bindings.url)",
 			)
-			.run(id, binding.kind, binding.ref, binding.label);
+			.run(id, binding.kind, binding.ref, binding.label, binding.url || null);
 		this.suggestions.bound(id, binding.kind, binding.ref);
 		return this.getTask(id);
 	}

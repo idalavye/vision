@@ -18,6 +18,16 @@ message. Jira asks you to answer a comment that mentions you, and to look at an 
 reopened. **Done** and **Not needed** take a line off the list and send nothing. When the last one goes, the task returns
 to "Can wait", unless you moved it to waiting yourself.
 
+## The chips on a task
+
+Everything a task follows is a chip in its platform's colour. Click it to open the issue, merge request, thread or
+channel in your browser; right-click it for **Copy link**. **Threads** and **Prompt** are buttons at the end of the chip.
+Hover to read what was cut short.
+
+The page's address comes from the connected tool: the Jira address and the issue's key, the address GitLab gives for the
+merge request, or your Slack workspace's address. A chip bound before this, or before you connected the tool, gains its
+page at the next check. A fainter chip has no page yet, and its tooltip says why. A session has none.
+
 ## GitLab
 
 **What you get.** For every merge request a task binds: comments and review comments, approvals, new commits, the

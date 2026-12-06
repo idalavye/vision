@@ -106,7 +106,7 @@ export async function smokeJira({ call, check, dataDir }: Smoke): Promise<void> 
 	interface Flowed {
 		id: string;
 		state: string;
-		bindings: { kind: string; ref: string; label: string }[];
+		bindings: { kind: string; ref: string; label: string; url?: string }[];
 		asks: { id: number; key: string; text: string; source: string; openedAt: string; detail: { ref?: string; excerpt?: string; url?: string } }[];
 		flow: { kind: string; source: string; who: string; text: string; note: string | null; detail: { ref?: string; project?: string; url?: string } | null }[];
 	}
@@ -123,7 +123,15 @@ export async function smokeJira({ call, check, dataDir }: Smoke): Promise<void> 
 		const unmailed = await call<{ ok: boolean; sentence: string }>("jira.test", { address: "https://demo.atlassian.net", token: CLOUD_TOKEN });
 		check("a Jira Cloud address without an email says what is missing", !unmailed.ok && unmailed.sentence === "Jira Cloud needs your account's email beside the API token.", unmailed.sentence);
 
+		// Bound before Jira is connected, as a binding from before pages were kept is.
+		const early = (await call<Flowed>("tasks.create", { title: "Jira, before connecting" })).id;
+		await call("tasks.bind", { id: early, kind: "jira", ref: "DEMO-2" });
+		const earlyPage = async () => (await call<Flowed>("tasks.get", { id: early })).bindings[0]?.url;
+		const unlinked = await earlyPage();
+
 		const status = await call<{ connected: boolean; name: string; deployment: string }>("jira.connect", { address, email: EMAIL, token: CLOUD_TOKEN });
+		check("an issue bound before gets its page on the next look", unlinked === undefined && (await earlyPage()) === `${address}/browse/DEMO-2`, [unlinked, await earlyPage()]);
+		await call("tasks.unbind", { id: early, kind: "jira", ref: "DEMO-2" });
 		check("jira.connect says who the token is", status.connected && status.name === "You Yourself" && status.deployment === "cloud", status);
 		check("with an email, the token goes out as Basic", seenHeader === `Basic ${Buffer.from(`${EMAIL}:${CLOUD_TOKEN}`).toString("base64")}`);
 		const who = await call<{ ok: boolean; sentence: string }>("jira.test", { address, email: EMAIL, token: CLOUD_TOKEN });
@@ -146,6 +154,8 @@ export async function smokeJira({ call, check, dataDir }: Smoke): Promise<void> 
 		const task = (await call<Flowed>("tasks.create", { title: "Jira" })).id;
 		for (const ref of ["DEMO-404", "DEMO-1", "DEMO-2"]) await call("tasks.bind", { id: task, kind: "jira", ref });
 		const get = () => call<Flowed>("tasks.get", { id: task });
+		const linked1 = (await get()).bindings.map((binding) => binding.url);
+		check("a bound issue carries its page, also one Jira does not know", linked1.join() === ["DEMO-404", "DEMO-1", "DEMO-2"].map((key) => `${address}/browse/${key}`).join(), linked1);
 		const events = async () => (await get()).flow.filter((event) => event.source === "jira");
 		const label = async (ref: string) => (await get()).bindings.find((binding) => binding.ref === ref)?.label;
 
@@ -263,6 +273,7 @@ export async function smokeJira({ call, check, dataDir }: Smoke): Promise<void> 
 
 		const gone = await call<{ connected: boolean }>("jira.disconnect");
 		const unbound = await refusal(call("jira.resolve", { text: "DEMO-1" }));
+		check("disconnecting keeps the pages already known", (await get()).bindings.every((binding) => binding.url === `${address}/browse/${binding.ref}`), (await get()).bindings);
 		check("disconnecting stops reading", !gone.connected && (await source())?.on === false && unbound === "Jira is not connected. Add a token in Settings." && (await poll()).checked === 0, unbound);
 	} finally {
 		server.close();

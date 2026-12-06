@@ -14,6 +14,7 @@ short `- ` line per change. `scripts/bump-version.mjs` turns Unreleased into the
 - Updating is one click: "Install and relaunch" downloads the new version, checks its signature and notarization, puts it in place and opens it again. No disk image and no dragging.
 - Vision asks before it restarts while the assistant is answering, a piece is running or something you typed is not sent.
 - Where Vision cannot replace itself, such as when it runs from the disk image, it says why and offers the disk image as before.
+- A task's bound chips are one size and in their platform's colour, and a click opens the issue, merge request or Slack message in your browser; Threads and Prompt are buttons at the chip's end.
 
 ## 0.4.0 - 2026-12-05
 

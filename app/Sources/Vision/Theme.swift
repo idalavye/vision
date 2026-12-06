@@ -27,7 +27,7 @@ enum P {
         static let xl: CGFloat = 16
     }
 
-    private static func dynamic(_ light: UInt32, _ dark: UInt32, lightAlpha: Double = 1, darkAlpha: Double = 1) -> Color {
+    fileprivate static func dynamic(_ light: UInt32, _ dark: UInt32, lightAlpha: Double = 1, darkAlpha: Double = 1) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
             let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             let hex = isDark ? dark : light
@@ -39,6 +39,41 @@ enum P {
             )
         })
     }
+}
+
+/// The colour of the platform a bound thing belongs to, by binding kind. Anything without one of its own, a session or a
+/// kind an extension brought, is neutral. Words on these fills stay in the text colour; the hue is for the eye.
+enum PlatformColor: CaseIterable {
+    case jira, gitlab, slack, neutral
+
+    init(kind: String) {
+        self = switch kind {
+        case "jira": .jira
+        case "gitlab": .gitlab
+        case "slack": .slack
+        default: .neutral
+        }
+    }
+
+    /// Jira blue, GitLab orange, Slack aubergine and a slate. Dark mode takes lighter ones, to show on the dark page.
+    private var hex: (light: UInt32, dark: UInt32) {
+        switch self {
+        case .jira: (0x0052CC, 0x579DFF)
+        case .gitlab: (0xE2590A, 0xFC8A41)
+        case .slack: (0x6B1F6E, 0xD38BDB)
+        case .neutral: (0x546478, 0xA7B4C2)
+        }
+    }
+
+    private func tint(_ light: Double, _ dark: Double) -> Color { P.dynamic(hex.light, hex.dark, lightAlpha: light, darkAlpha: dark) }
+
+    /// For the glyph.
+    var ink: Color { tint(1, 1) }
+    var fill: Color { tint(0.11, 0.17) }
+    var hoverFill: Color { tint(0.19, 0.27) }
+    var faintFill: Color { tint(0.05, 0.08) }
+    var border: Color { tint(0.42, 0.5) }
+    var faintBorder: Color { tint(0.24, 0.28) }
 }
 
 /// Which of the two palettes Vision draws in. `system` follows macOS.

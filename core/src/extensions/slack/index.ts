@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { VisionAPI } from "../../api.js";
-import { clip, loadJson, message, param, saveJson } from "../shared.js";
+import { clip, linkBindings, loadJson, message, param, saveJson } from "../shared.js";
 import { askAboutMessage, askAboutThread } from "./asks.js";
 import { threadTools } from "./read.js";
 
@@ -20,6 +20,8 @@ interface Connection {
 	team: string;
 	user: string;
 	userId: string;
+	/** The workspace's own address, `https://team.slack.com`, when Slack says it. */
+	address: string | null;
 }
 
 interface Message {
@@ -82,6 +84,18 @@ export default function slack(vision: VisionAPI): void {
 	// What needs the engineer here is said as asks (./asks.ts), and those move the task.
 	vision.asks.replaceWake();
 
+	/** A thread's or a channel's page in the workspace: what Slack's "Copy link" gives. */
+	function pageOf(ref: string): string | undefined {
+		const base = connection?.address;
+		const parsed = base ? parseSlack(ref) : undefined;
+		if (!parsed) return undefined;
+		if ("thread" in parsed) return `${base}/archives/${parsed.thread.channel}/p${parsed.thread.ts.replace(".", "")}`;
+		// A channel is bound by name; its id is known once it has been looked up.
+		const id = state.channels[parsed.channel];
+		return id ? `${base}/archives/${id}` : undefined;
+	}
+	const link = linkBindings(vision, "slack", pageOf);
+
 	async function call<T>(token: string, method: string, query: Record<string, string> = {}): Promise<T> {
 		let response: Response;
 		try {
@@ -104,8 +118,9 @@ export default function slack(vision: VisionAPI): void {
 
 	async function whoAmI(token: string): Promise<Connection> {
 		if (!token) throw new Error("Add a token.");
-		const auth = await call<{ team: string; user: string; user_id: string }>(token, "auth.test");
-		return { token, team: auth.team, user: auth.user, userId: auth.user_id };
+		const auth = await call<{ team: string; user: string; user_id: string; url?: string }>(token, "auth.test");
+		const address = auth.url?.startsWith("https://") ? auth.url.replace(/\/+$/, "") : null;
+		return { token, team: auth.team, user: auth.user, userId: auth.user_id, address };
 	}
 
 	async function nameOf(conn: Connection, id: string | undefined, fallback = "Someone"): Promise<string> {
@@ -248,6 +263,7 @@ export default function slack(vision: VisionAPI): void {
 					problems.push(message(error));
 				}
 			}
+			link();
 			saveJson(stateFile, state);
 			lastError = problems[0] ?? "";
 			return { checked: followed, delivered, problems };

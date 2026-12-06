@@ -3,7 +3,7 @@ import type { VisionAPI } from "../../api.js";
 import { stillSetAside, syncAsks } from "./asks.js";
 import { mergeRequestTools } from "./read.js";
 import { suggestMergeRequests } from "./suggest.js";
-import { clip, loadJson, message, param, saveJson, serviceAddress } from "../shared.js";
+import { clip, linkBindings, loadJson, message, param, saveJson, serviceAddress } from "../shared.js";
 import { instantUpdates } from "./webhook.js";
 
 /**
@@ -153,6 +153,13 @@ export default function gitlab(vision: VisionAPI): void {
 	// What needs the engineer here is said as asks (./asks.ts), and those move the task.
 	vision.asks.replaceWake();
 
+	// Each merge request's own page, as GitLab gave it (`web_url`), by lower-case ref. The bindings keep it from there.
+	const pages = new Map<string, string>();
+	const notePage = (ref: string, mr: MergeRequest) => {
+		if (mr.web_url) pages.set(ref.toLowerCase(), mr.web_url);
+	};
+	const link = linkBindings(vision, "gitlab", (ref) => pages.get(ref.toLowerCase()));
+
 	/** One request. `send` makes it a write: the engineer's review actions are the only callers that pass it. */
 	async function call<T>(conn: { address: string; token: string }, path: string, send?: { method: "POST" | "PUT"; body?: unknown }): Promise<T> {
 		let response: Response;
@@ -246,6 +253,7 @@ export default function gitlab(vision: VisionAPI): void {
 				const newest = notes.reduce((max, { note }) => Math.max(max, note.id), 0);
 				const pipeline = mr.head_pipeline?.status ?? "";
 				const key = ref.toLowerCase();
+				notePage(key, mr);
 				const seen = state.seen[key];
 				const target = { kind: "gitlab", ref };
 				const short = `!${mr.iid}`;
@@ -307,6 +315,7 @@ export default function gitlab(vision: VisionAPI): void {
 					problems.push(message(error));
 				}
 			}
+			link();
 			saveJson(stateFile, state);
 			lastError = problems[0] ?? "";
 			return { checked: followed, delivered, problems };
@@ -440,7 +449,12 @@ export default function gitlab(vision: VisionAPI): void {
 	const suggestions = suggestMergeRequests(vision, {
 		every,
 		connection: () => connection,
-		list: (query) => call<MergeRequest[]>(connection as Connection, `/merge_requests?${query}`),
+		list: async (query) => {
+			const found = await call<MergeRequest[]>(connection as Connection, `/merge_requests?${query}`);
+			// So a suggestion that is accepted is linked at once.
+			for (const mr of found) if (mr.references?.full) notePage(mr.references.full, mr);
+			return found;
+		},
 		read: (ref) => {
 			const parsed = parseMergeRequest(ref);
 			return parsed ? call<MergeRequest>(connection as Connection, mrPath(parsed.project, parsed.iid)) : Promise.reject(new Error("not found"));
@@ -476,6 +490,8 @@ export default function gitlab(vision: VisionAPI): void {
 	});
 	vision.registerMethod("gitlab.connect", async (p) => {
 		connection = await whoAmI(param(p, "address"), param(p, "token"));
+		// Pages seen on another GitLab are not this one's.
+		pages.clear();
 		lastError = "";
 		await poll().catch(() => undefined);
 		// Not awaited: connecting does not wait for the searches.
@@ -565,6 +581,8 @@ export default function gitlab(vision: VisionAPI): void {
 		const parsed = parseMergeRequest(param(p, "text"));
 		if (!parsed) throw new Error("Paste the merge request's link, or write it as group/project!7.");
 		const mr = await fetchMergeRequest(connection, parsed.project, parsed.iid);
+		// The app binds it next, and this links it without waiting for a poll.
+		notePage(`${parsed.project}!${parsed.iid}`, mr);
 		return { ref: `${parsed.project}!${parsed.iid}`, label: labelFor(mr), title: mr.title };
 	});
 }

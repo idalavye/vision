@@ -702,17 +702,6 @@ private struct SessionStrip: View {
 
 // MARK: - Task flow
 
-private struct Chip<Content: View>: View {
-    @ViewBuilder var content: Content
-    var body: some View {
-        HStack(spacing: 7) { content }
-            .padding(.horizontal, 12)
-            .frame(minHeight: 30)
-            .background(P.bgSecondary, in: Capsule())
-            .overlay(Capsule().strokeBorder(P.border))
-    }
-}
-
 /// A text field drawn like the mockup's inputs rather than the system's.
 private struct PlainField: View {
     let prompt: String
@@ -773,31 +762,16 @@ struct TaskView: View {
                                     // A connected session takes a prompt.
                                     let reachable = binding.kind == .session && model.connectedSession(named: binding.ref) != nil
                                     let reviewable = binding.kind == .gitlab && model.canReview(binding.ref)
-                                    Chip {
-                                        Glyph(kind: binding.kind.rawValue, size: 14)
-                                        if binding.isOpaque {
-                                            Text(binding.name).font(.vMeta)
-                                        } else {
-                                            Text(binding.ref).font(.vMono)
-                                            if !binding.label.isEmpty { Text(binding.label).font(.vMeta) }
-                                        }
-                                        if reviewable {
-                                            Text("Threads").font(.system(size: 11, weight: .semibold)).foregroundStyle(P.primary)
-                                        }
-                                        if reachable {
-                                            Text("Prompt").font(.system(size: 11, weight: .semibold)).foregroundStyle(P.primary)
-                                        }
-                                    }
-                                    .contentShape(Capsule())
-                                    .onTapGesture {
-                                        if reviewable { Task { await model.openReview(task: task.id, ref: binding.ref) } }
-                                        if reachable { prompting = prompting == binding.ref ? nil : binding.ref }
-                                    }
-                                    .accessibilityAddTraits(reviewable || reachable ? .isButton : [])
+                                    BindingChip(
+                                        binding: binding,
+                                        connected: model.toolsConnected,
+                                        review: reviewable ? { Task { await model.openReview(task: task.id, ref: binding.ref) } } : nil,
+                                        prompt: reachable ? { prompting = prompting == binding.ref ? nil : binding.ref } : nil
+                                    )
                                 }
-                                Button("Bind a session") { picker = picker == .session ? nil : .session }.buttonStyle(QuietButtonStyle())
-                                Button("Follow in Slack") { picker = picker == .slack ? nil : .slack }.buttonStyle(QuietButtonStyle())
-                                Button("Bind an issue or merge request") { picker = picker == .work ? nil : .work }.buttonStyle(QuietButtonStyle())
+                                Button("Bind a session") { picker = picker == .session ? nil : .session }.buttonStyle(QuietButtonStyle()).frame(height: BindingChip.height)
+                                Button("Follow in Slack") { picker = picker == .slack ? nil : .slack }.buttonStyle(QuietButtonStyle()).frame(height: BindingChip.height)
+                                Button("Bind an issue or merge request") { picker = picker == .work ? nil : .work }.buttonStyle(QuietButtonStyle()).frame(height: BindingChip.height)
                             }
                             .padding(.top, 16)
                             if let picker {

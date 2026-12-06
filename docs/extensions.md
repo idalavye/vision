@@ -59,7 +59,7 @@ time it is read. `home` is the data folder itself, for a file the engineer write
 | `get(id)` | The task with its `flow`, or `undefined` |
 | `create(title, state?)` | The new task. `state` defaults to `later`. |
 | `setState(id, state)` | The task, or `undefined` if there is none |
-| `bind(id, { kind, ref, label })` | The task. Binding the same `kind` and `ref` again updates the label. |
+| `bind(id, { kind, ref, label, url? })` | The task. Binding the same `kind` and `ref` again updates the label, and the `url` when you give one. |
 | `unbind(id, kind, ref)` | The task |
 | `boundTo(kind, ref)` | The ids of every task that binds this thing. `ref` matches without regard to case. |
 | `addEvent(id, event, { wake? })` | The task. Writes one event into one task. |
