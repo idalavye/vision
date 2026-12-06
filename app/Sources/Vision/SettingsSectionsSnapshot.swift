@@ -27,9 +27,14 @@ extension Snapshotter {
             }
             func drag(to y: CGFloat) async {
                 guard let view = page() else { return }
-                view.contentView.scroll(to: CGPoint(x: 0, y: y))
-                view.reflectScrolledClipView(view.contentView)
-                await settle()
+                // A scroll made from code does not tell SwiftUI that a hand moved the page, so now and then it puts the
+                // page back where the last click sent it. A real hand does not meet this; here the drag is made again.
+                for _ in 0..<4 {
+                    view.contentView.scroll(to: CGPoint(x: 0, y: y))
+                    view.reflectScrolledClipView(view.contentView)
+                    await settle()
+                    if abs(scroll.place.offset - min(max(0, y), scroll.place.end)) <= 1 { return }
+                }
             }
             func lands(on section: SettingsSection) -> Bool {
                 abs(scroll.place.offset - SettingsSpy.landing(scroll.tops[section] ?? -1, in: scroll.place)) < 2

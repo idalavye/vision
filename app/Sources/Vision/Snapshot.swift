@@ -1,10 +1,29 @@
 import AppKit
 import SwiftUI
 
+/// A window a snapshot run orders front without anyone seeing it. Clicks and key presses only reach a window that is
+/// on the screen list, so it has to be ordered front. macOS brings a titled window back onto a screen when it is, and
+/// leaves a borderless one where it was put, so this one is always borderless and still takes the keyboard.
+final class OffscreenWindow: NSWindow {
+    /// Far outside every screen.
+    static let corner = CGPoint(x: -4000, y: -4000)
+
+    convenience init(size: CGSize) {
+        self.init(contentRect: CGRect(origin: Self.corner, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+        animationBehavior = .none
+    }
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+}
+
 /// `Vision --snapshot <folder>` renders each screen to a PNG and quits. A development aid for comparing the app with
 /// the mockups; it draws into an offscreen window, so nothing is captured from the display.
 @MainActor
 enum Snapshotter {
+    /// True for a run that writes pictures and quits: `--snapshot`, `--icon` or the installer's art.
+    static var writesPictures: Bool { folder != nil || iconFolder != nil || installerArtFolder != nil }
+
     static var folder: URL? {
         let arguments = CommandLine.arguments
         guard let flag = arguments.firstIndex(of: "--snapshot"), arguments.indices.contains(flag + 1) else { return nil }
@@ -47,7 +66,7 @@ enum Snapshotter {
     /// Call before anything starts the core: a snapshot run gets its own throwaway data folder (it seeds sample tasks,
     /// so never the real one), any free port for webhooks, and settings that stay in memory.
     static func isolate() {
-        guard folder != nil || iconFolder != nil || installerArtFolder != nil else { return }
+        guard writesPictures else { return }
         Settings.ephemeral = true
         setenv("VISION_DATA_DIR", scratch.path, 1)
         // And never the real Anthropic: a closed port on this computer.
@@ -79,11 +98,21 @@ enum Snapshotter {
 
     private static let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("vision-snapshot-\(UUID().uuidString)")
 
+    /// A snapshot run must not put a window where the person at this Mac can see it.
+    private static func checkOffscreen() {
+        let window = OffscreenWindow(size: CGSize(width: 1200, height: 760))
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        let hidden = window.isVisible && !NSScreen.screens.contains { $0.frame.intersects(window.frame) }
+        print("snapshot: \(hidden ? "ok" : "FAIL") a window ordered front for a check stays outside every screen")
+    }
+
     static func run(to folder: URL) async {
         let model = AppModel.shared
         await model.start()
         if model.tasks.isEmpty { await model.loadSample() }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        checkOffscreen()
 
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             let suffix = appearance == .aqua ? "light" : "dark"

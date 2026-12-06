@@ -122,7 +122,7 @@ extension Snapshotter {
         model.route = .home
         attachments = Array(held.images.prefix(1))
         // Clicks only reach a window that is on a screen's list, so this one is put there far outside every screen.
-        let clicked = NSWindow(contentRect: CGRect(x: -4000, y: -4000, width: 1200, height: 760), styleMask: [.borderless], backing: .buffered, defer: false)
+        let clicked = OffscreenWindow(size: CGSize(width: 1200, height: 760))
         clicked.contentView = NSHostingView(rootView: RootView().environment(model))
         clicked.orderFrontRegardless()
         defer { clicked.orderOut(nil) }

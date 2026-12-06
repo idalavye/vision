@@ -150,7 +150,7 @@ extension Snapshotter {
             BindingChip(binding: chipSamples[6])
         }
         .frame(width: 300, height: 200, alignment: .topLeading)
-        let window = NSWindow(contentRect: CGRect(x: -4000, y: -4000, width: 300, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
+        let window = OffscreenWindow(size: CGSize(width: 300, height: 200))
         window.contentView = NSHostingView(rootView: chips)
         window.orderFrontRegardless()
         defer { window.orderOut(nil) }

@@ -13,7 +13,7 @@ extension Snapshotter {
         model.reviewThread = threads[1].id
         model.route = .review("T-6", MRReview.sample.ref)
         // Put far outside every screen: a view only takes key presses in a window that is on the screen list.
-        let window = NSWindow(contentRect: CGRect(x: -4000, y: -4000, width: 1200, height: 760), styleMask: [.titled], backing: .buffered, defer: false)
+        let window = OffscreenWindow(size: CGSize(width: 1200, height: 760))
         let host = NSHostingView(rootView: RootView().environment(model))
         window.contentView = host
         window.orderFrontRegardless()

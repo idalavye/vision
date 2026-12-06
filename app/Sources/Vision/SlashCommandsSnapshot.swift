@@ -82,7 +82,7 @@ extension Snapshotter {
         // The keys, sent as the keyboard sends them, to a window far outside every screen.
         model.route = .home
         model.chat = []
-        let window = NSWindow(contentRect: CGRect(x: -4000, y: -4000, width: 1200, height: 760), styleMask: [.borderless], backing: .buffered, defer: false)
+        let window = OffscreenWindow(size: CGSize(width: 1200, height: 760))
         let host = NSHostingView(rootView: RootView().environment(model))
         window.contentView = host
         window.orderFrontRegardless()

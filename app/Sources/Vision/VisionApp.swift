@@ -21,6 +21,8 @@ struct VisionApp: App {
         .windowStyle(.hiddenTitleBar)
         .windowBackgroundDragBehavior(.enabled)
         .defaultSize(width: 1200, height: 760)
+        // A run that only writes pictures never shows the window, not even for the moment before it could be hidden.
+        .defaultLaunchBehavior(Snapshotter.writesPictures ? .suppressed : .automatic)
         .commands { NewTaskCommands() }
     }
 }

@@ -264,7 +264,7 @@ extension Snapshotter {
         model.review = review
         model.reviewThread = review.threads[1].id
         model.route = .review("T-6", review.ref)
-        let window = NSWindow(contentRect: CGRect(x: -4000, y: -4000, width: 1200, height: 760), styleMask: [.titled], backing: .buffered, defer: false)
+        let window = OffscreenWindow(size: CGSize(width: 1200, height: 760))
         let host = NSHostingView(rootView: RootView().environment(model))
         window.contentView = host
         window.orderFrontRegardless()
