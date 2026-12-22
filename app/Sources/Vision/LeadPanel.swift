@@ -112,7 +112,7 @@ private struct SourcesPane: View {
                     Text("Nothing is connected yet.").font(.system(size: 12)).foregroundStyle(P.textSecondary).padding(.horizontal, 8)
                 }
                 Button("Connect GitLab, Jira or Slack…") { model.route = .setup }
-                    .buttonStyle(QuietButtonStyle())
+                    .buttonStyle(LeadQuietStyle())
             }
             VStack(alignment: .leading, spacing: 2) {
                 SectionHeader(title: "Latest")
@@ -239,7 +239,7 @@ private struct LeadSettingsPane: View {
                     .disabled(!model.notificationsOn)
                 toggle("Monospaced session flow", detail: nil, isOn: SwiftUI.Binding(get: { lead.monoFlow }, set: { lead.monoFlow = $0 }))
             }
-            Button("All settings…") { model.route = .setup }.buttonStyle(QuietButtonStyle())
+            Button("All settings…") { model.route = .setup }.buttonStyle(LeadQuietStyle())
         }
     }
 

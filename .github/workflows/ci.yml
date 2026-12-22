@@ -42,11 +42,15 @@ jobs:
 
       - name: App — build
         working-directory: app
-        run: swift build 2>&1 | tee build.log
+        run: |
+          set -o pipefail
+          swift build 2>&1 | tee build.log
 
       - name: App — unit tests
         working-directory: app
-        run: swift test 2>&1 | tee test.log
+        run: |
+          set -o pipefail
+          swift test 2>&1 | tee test.log
 
       - name: App — snapshots
         working-directory: app

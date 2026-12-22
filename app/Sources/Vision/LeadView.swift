@@ -215,7 +215,7 @@ private struct SpaceGroup: View {
                     } label: {
                         Image(systemName: "plus").font(.system(size: 10, weight: .semibold)).frame(width: 22, height: 22)
                     }
-                    .buttonStyle(QuietButtonStyle())
+                    .buttonStyle(LeadQuietStyle())
                     .padding(.horizontal, -9)
                     .help("New session in \(space.name)")
                     .accessibilityLabel("New session in \(space.name)")

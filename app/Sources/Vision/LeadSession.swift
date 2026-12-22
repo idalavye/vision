@@ -117,7 +117,7 @@ struct SessionScreen: View {
                     Button("Open \(task.key)") { Task { await model.open(task.id) } }
                 }
             }
-            .buttonStyle(QuietButtonStyle())
+            .buttonStyle(LeadQuietStyle())
             .padding(.leading, -9)
         }
     }
@@ -148,7 +148,7 @@ struct SessionScreen: View {
                     lead.starting = Space.task.id
                 }
                 .buttonStyle(PillButtonStyle())
-                Button("Skip") { skippedStuck = true }.buttonStyle(QuietButtonStyle())
+                Button("Skip") { skippedStuck = true }.buttonStyle(LeadQuietStyle())
             }
         }
         .padding(18)

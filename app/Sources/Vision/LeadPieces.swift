@@ -50,7 +50,7 @@ struct PillButtonStyle: ButtonStyle {
 }
 
 /// A text button with no chrome until hovered, for actions that should not compete with the content.
-struct QuietButtonStyle: ButtonStyle {
+struct LeadQuietStyle: ButtonStyle {
     var current = false
 
     func makeBody(configuration: Configuration) -> some View {
