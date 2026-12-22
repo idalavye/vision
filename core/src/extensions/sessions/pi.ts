@@ -4,13 +4,17 @@ import { join } from "node:path";
 
 import type { AgentSession, SessionRole, SessionState } from "../../api.js";
 
-/** `review PAY-1312` → review + PAY-1312; `qa PAY-1298` → qa; a bare issue key → task. */
-export function parseSessionName(name: string | null): { role: SessionRole | null; issue: string | null } {
-	if (!name) return { role: null, issue: null };
-	const match = /^\s*(?:(review|qa)\s+)?([A-Za-z][A-Za-z0-9]*-\d+)\s*$/i.exec(name);
-	if (!match) return { role: null, issue: null };
-	const prefix = match[1]?.toLowerCase();
-	return { role: prefix === "review" ? "review" : prefix === "qa" ? "qa" : "task", issue: (match[2] as string).toUpperCase() };
+/**
+ * `<space> <key>`: `review PAY-1312` → review; `qa PAY-1298` → qa; `oncall PAY-77` → the oncall space; a bare issue key
+ * or `task PAY-1287` → task. The role is set for the three spaces Vision has always had; any space carries the key.
+ */
+export function parseSessionName(name: string | null): { role: SessionRole | null; issue: string | null; space: string | null } {
+	if (!name) return { role: null, issue: null, space: null };
+	const match = /^\s*(?:([A-Za-z][A-Za-z0-9-]*)\s+)?([A-Za-z][A-Za-z0-9]*-\d+)\s*$/i.exec(name);
+	if (!match) return { role: null, issue: null, space: null };
+	const space = match[1] ? match[1].toLowerCase().replace(/[^a-z0-9]/g, "") : "task";
+	const role: SessionRole | null = space === "review" || space === "qa" || space === "task" ? space : null;
+	return { role, issue: (match[2] as string).toUpperCase(), space };
 }
 
 interface Entry {
@@ -28,6 +32,30 @@ function parse(line: string): Entry | undefined {
 	} catch {
 		return undefined;
 	}
+}
+
+/** One line for what an entry said or did, for the session's row. */
+export function lineOf(entry: Entry | undefined): string | null {
+	if (entry?.type !== "message") return null;
+	const content = entry.message?.content;
+	const parts = typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? (content as { type?: string; text?: string; name?: string }[]) : [];
+	const role = entry.message?.role;
+	if (role === "assistant") {
+		const words = parts.filter((part) => part?.type === "text" && part.text?.trim()).map((part) => part.text as string).join(" ");
+		if (words.trim()) return oneLine(words);
+		const call = parts.find((part) => part?.type === "toolCall");
+		return call ? `Ran ${call.name ?? "a tool"}` : null;
+	}
+	if (role === "user") {
+		const words = parts.filter((part) => part?.type === "text").map((part) => part.text ?? "").join(" ");
+		return words.trim() ? `You: ${oneLine(words)}` : null;
+	}
+	return null;
+}
+
+function oneLine(text: string, limit = 140): string {
+	const line = text.replace(/\s+/g, " ").trim();
+	return line.length <= limit ? line : `${line.slice(0, limit - 1)}…`;
 }
 
 function hasToolCall(content: unknown): boolean {
@@ -66,17 +94,21 @@ export function readPiSession(file: string, now = Date.now()): AgentSession | un
 
 	let name: string | null = null;
 	let last: Entry | undefined;
+	let lastLine: string | null = null;
+	let looked = 0;
 	for (let index = lines.length - 1; index > 0; index--) {
 		const line = lines[index] as string;
 		if (!line) continue;
+		if (name !== null && (lastLine !== null || looked >= 40)) break;
 		if (!last) last = parse(line);
+		if (lastLine === null && looked < 40 && line.includes('"message"')) {
+			looked++;
+			lastLine = lineOf(parse(line));
+		}
 		if (name === null && line.includes('"session_info"')) {
 			const entry = parse(line);
 			// An absent name on the newest session_info means the name was cleared.
-			if (entry?.type === "session_info") {
-				name = entry.name ?? "";
-				break;
-			}
+			if (entry?.type === "session_info") name = entry.name ?? "";
 		}
 	}
 	const displayName = name ? name : null;
@@ -89,6 +121,7 @@ export function readPiSession(file: string, now = Date.now()): AgentSession | un
 		startedAt: header.timestamp ?? new Date(mtimeMs).toISOString(),
 		lastActivityAt: new Date(mtimeMs).toISOString(),
 		state: guessState(last, now - mtimeMs),
+		lastLine,
 		...parseSessionName(displayName),
 	};
 }

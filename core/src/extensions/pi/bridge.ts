@@ -34,6 +34,8 @@ export interface PiContext {
 	cwd: string;
 	model: unknown;
 	isIdle(): boolean;
+	/** Stops the run under way. Not in every pi version. */
+	abort?(): void;
 	sessionManager: { getSessionId(): string; getSessionFile(): string | undefined; getSessionName(): string | undefined };
 }
 
@@ -67,14 +69,17 @@ export default function vision(pi: PiAPI): void {
 		if (!to.destroyed) to.write(`${JSON.stringify(frame)}\n`);
 	};
 
-	/** Hands a prompt to the session. Returns true when it waits behind a run already going. */
-	async function take(text: string): Promise<boolean> {
+	/**
+	 * Hands a prompt to the session. Returns true when it waits behind a run already going: a comment waits for the run
+	 * to end, a steer is read as soon as the step under way ends and turns the run.
+	 */
+	async function take(text: string, mode: unknown): Promise<boolean> {
 		const ctx = context;
 		if (!ctx) throw new Error("That session has closed.");
 		if (compacting) throw new Error("That session is compacting. Try again in a moment.");
 		if (!ctx.model) throw new Error("That session has no model selected.");
 		if (!ctx.isIdle()) {
-			pi.sendUserMessage(text, { deliverAs: "followUp" });
+			pi.sendUserMessage(text, { deliverAs: mode === "steer" ? "steer" : "followUp" });
 			return true;
 		}
 		// pi reports a failed start only in its own window, so wait to see the message arrive.
@@ -90,6 +95,16 @@ export default function vision(pi: PiAPI): void {
 		started = undefined;
 		if (!ok) throw new Error("pi has not started on it. Look at its terminal before sending again.");
 		return false;
+	}
+
+	/** Stops the run under way, as Escape does in pi's own window. */
+	function stop(): boolean {
+		const ctx = context;
+		if (!ctx) throw new Error("That session has closed.");
+		if (ctx.isIdle()) throw new Error("That session is not running.");
+		if (typeof ctx.abort !== "function") throw new Error("This version of pi cannot be stopped from Vision. Press Escape in its terminal.");
+		ctx.abort();
+		return true;
 	}
 
 	function open(): void {
@@ -132,10 +147,17 @@ export default function vision(pi: PiAPI): void {
 			if (!trusted) return void mine.destroy();
 			if (frame.type === "joined") joined = true;
 			if (frame.type === "answer") waiting.get(String(frame.ref))?.(frame);
+			if (frame.type === "stop") {
+				try {
+					write(mine, { type: "taken", ref: frame.ref, stopped: stop() });
+				} catch (error) {
+					write(mine, { type: "taken", ref: frame.ref, error: (error as Error).message });
+				}
+			}
 			if (frame.type === "prompt" && typeof frame.text === "string") {
-				const { ref, text } = frame as { ref: unknown; text: string };
+				const { ref, text, mode } = frame as { ref: unknown; text: string; mode?: unknown };
 				queue = queue.then(() =>
-					take(text).then(
+					take(text, mode).then(
 						(queued) => write(mine, { type: "taken", ref, queued }),
 						(error: Error) => write(mine, { type: "taken", ref, error: error.message }),
 					),

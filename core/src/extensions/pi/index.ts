@@ -134,11 +134,19 @@ export default async function pi(vision: VisionAPI): Promise<void> {
 		const typed = param(params, "taskId");
 		// Read before anything goes out, so a key that several tasks have sends nothing.
 		const from = typed ? (vision.tasks.find(typed)?.id ?? typed) : "";
-		const { queued } = await link.send(sessionId, text);
+		const mode = param(params, "mode") === "steer" ? "steer" : "comment";
+		const { queued } = await link.send(sessionId, text, mode);
 		const tasks = [...new Set([...(from ? [from] : []), ...tasksOf(session.name)])];
-		const note = `To ${labelOf(session)} · pi.${queued ? " It takes it up when its current run ends." : ""}`;
+		const note = `To ${labelOf(session)} · pi.${queued ? (mode === "steer" ? " It turns as soon as its current step ends." : " It takes it up when its current run ends.") : ""}`;
 		for (const id of tasks) vision.tasks.addEvent(id, { kind: "Prompt", source: "you", who: "You", text: clip(text, 2_000), note });
 		return { queued, tasks };
+	});
+
+	// Stops the run under way in one session, on the engineer's press or the lead's decision. Nothing leaves this Mac.
+	vision.registerMethod("pi.stop", async (params) => {
+		const sessionId = param(params, "sessionId");
+		if (!link.sessions().some((candidate) => candidate.id === sessionId)) throw new Error("That session is not connected, so it was not stopped.");
+		return link.halt(sessionId);
 	});
 
 	vision.on("shutdown", () => link.stop());

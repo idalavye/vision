@@ -72,6 +72,10 @@ export interface AgentSession {
 	/** Parsed from the name: `PAY-1287`, `review PAY-1312`, `qa PAY-1298`. */
 	role: SessionRole | null;
 	issue: string | null;
+	/** The space the name puts it in, `<space> <key>`: "review", "oncall", or any space the engineer added. */
+	space?: string | null;
+	/** The last thing it said or did, one line. */
+	lastLine?: string | null;
 }
 
 export interface SessionProvider {
