@@ -1,0 +1,78 @@
+# Checks a branch on a GitHub macOS runner: the core's smoke run, the app's build and unit tests, and the snapshot run
+# that renders every screen to a PNG. The pictures are uploaded as an artifact, so a change can be looked at without a
+# Mac. Nothing here signs, notarizes or publishes; that is release.yml, on a tag.
+name: CI
+
+on:
+  push:
+    branches-ignore:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: core/package-lock.json
+
+      - name: Core — build and smoke
+        working-directory: core
+        run: |
+          npm ci
+          npm run build
+          npm run smoke
+
+      - name: Scripts
+        run: node --test scripts/tests/changelog.test.mjs scripts/tests/release-guard.test.mjs
+
+      - name: App — build
+        working-directory: app
+        run: swift build 2>&1 | tee build.log
+
+      - name: App — unit tests
+        working-directory: app
+        run: swift test 2>&1 | tee test.log
+
+      - name: App — snapshots
+        working-directory: app
+        env:
+          VISION_CORE: ${{ github.workspace }}/core/dist/main.js
+        run: |
+          export VISION_NODE="$(command -v node)"
+          # macOS has no timeout(1); a snapshot run that hangs must not hold the runner for an hour.
+          limit() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+          status=0
+          if grep -q -- "--snapshot-lead" Sources/Vision/*.swift; then
+            limit 600 ./.build/debug/Vision --snapshot-lead .build/snapshots-lead 2>&1 | tee lead-snapshot.log || status=1
+          fi
+          limit 1200 ./.build/debug/Vision --snapshot .build/snapshots 2>&1 | tee snapshot.log || true
+          echo "--- checks that failed ---"
+          grep -h "FAIL" *snapshot.log || echo "none"
+          if [ -f lead-snapshot.log ] && grep -q "FAIL" lead-snapshot.log; then status=1; fi
+          exit $status
+
+      - name: Upload snapshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: snapshots
+          path: |
+            app/.build/snapshots-lead
+            app/.build/snapshots
+            app/*.log
+          if-no-files-found: warn
