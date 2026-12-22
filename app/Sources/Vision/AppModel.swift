@@ -134,7 +134,7 @@ final class AppModel {
     /// The rail keeps Home, a chat and a task's flow company. The list screens stand on their own.
     var showsRail: Bool {
         switch route {
-        case .home, .chat, .task: true
+        case .task: true
         default: false
         }
     }

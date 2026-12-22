@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct RootView: View {
@@ -17,8 +18,8 @@ struct RootView: View {
                         OnboardingView().transition(.opacity)
                     } else {
                         switch model.route {
-                        // One view for both, so the message box keeps its identity and glides between the two layouts.
-                        case .home, .chat: HomeView()
+                        // The lead's three columns; a message to the assistant lands on its screen there.
+                        case .home, .chat: LeadView()
                         case .tasks: TasksView()
                         case .sessions: SessionsView()
                         case .watching: WatchingView()
@@ -50,10 +51,10 @@ private struct NavButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(current ? P.text : P.primary)
+            .foregroundStyle(current ? P.text : P.textSecondary)
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
-            .background(configuration.isPressed ? P.primaryLight : .clear, in: RoundedRectangle(cornerRadius: P.Radius.sm))
+            .background(configuration.isPressed || current ? P.bgHover : .clear, in: RoundedRectangle(cornerRadius: P.Radius.sm))
             .contentShape(Rectangle())
     }
 }
@@ -65,8 +66,11 @@ private struct TitleBar: View {
     private var title: String {
         guard model.onboarded else { return "Welcome to Vision" }
         switch model.route {
-        case .home: return "Vision"
-        case .chat: return "Chat · not bound to a task"
+        case .home, .chat:
+            guard let session = LeadModel.shared.focusedSession else { return "Vision" }
+            let name = session.name ?? session.title
+            guard let ref = session.ref, !name.contains(ref) else { return name }
+            return "\(ref) · \(name)"
         case .tasks: return "Tasks"
         case .sessions: return "Sessions"
         case .watching: return "Watching"
@@ -86,13 +90,32 @@ private struct TitleBar: View {
                 .padding(.horizontal, updates.offered == nil ? 330 : 354)
             if model.onboarded {
                 HStack(spacing: 2) {
+                    if model.route == .home || model.route == .chat {
+                        Button {
+                            LeadModel.shared.sidebarShown.toggle()
+                        } label: {
+                            Image(systemName: "sidebar.left").font(.system(size: 13, weight: .regular))
+                        }
+                        .buttonStyle(NavButtonStyle(current: false))
+                        .accessibilityLabel(LeadModel.shared.sidebarShown ? "Hide the sidebar" : "Show the sidebar")
+                        .help(LeadModel.shared.sidebarShown ? "Hide the sidebar" : "Show the sidebar")
+                    }
                     HistoryButtons().buttonStyle(NavButtonStyle())
                     HomeButton()
                     Spacer()
                     UpdateMarker().buttonStyle(NavButtonStyle())
                     NewTaskButton().buttonStyle(NavButtonStyle())
-                    Button("Tasks \(model.openCount)") { model.route = .tasks }.buttonStyle(NavButtonStyle(current: model.route == .tasks))
-                    Button("Sessions \(model.sessions.count)") { model.route = .sessions }.buttonStyle(NavButtonStyle(current: model.route == .sessions))
+                    Button("Decisions \(LeadModel.shared.waiting(model).count)") {
+                        LeadModel.shared.focus = .assistant
+                        model.route = .home
+                    }
+                    .buttonStyle(NavButtonStyle(current: (model.route == .home || model.route == .chat) && LeadModel.shared.focus == .assistant))
+                    Button("Sessions \(model.sessions.count)") {
+                        LeadModel.shared.panelShown = true
+                        LeadModel.shared.panelTab = .live
+                        model.route = .home
+                    }
+                    .buttonStyle(NavButtonStyle())
                     Button {
                         model.route = .watching
                     } label: {
@@ -103,6 +126,15 @@ private struct TitleBar: View {
                     }
                     .buttonStyle(NavButtonStyle(current: model.route == .watching))
                     Button {
+                        let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                        model.appearance = dark ? .light : .dark
+                    } label: {
+                        Image(systemName: "circle.lefthalf.filled").font(.system(size: 13, weight: .regular))
+                    }
+                    .buttonStyle(NavButtonStyle())
+                    .accessibilityLabel("Switch between light and dark")
+                    .help("Switch between light and dark")
+                    Button {
                         model.route = .setup
                     } label: {
                         Image(systemName: "gearshape").font(.system(size: 13, weight: .semibold))
@@ -110,6 +142,16 @@ private struct TitleBar: View {
                     .buttonStyle(NavButtonStyle(current: model.route == .setup))
                     .accessibilityLabel("Settings")
                     .help("Settings")
+                    if model.route == .home || model.route == .chat {
+                        Button {
+                            LeadModel.shared.panelShown.toggle()
+                        } label: {
+                            Image(systemName: "sidebar.right").font(.system(size: 13, weight: .regular))
+                        }
+                        .buttonStyle(NavButtonStyle())
+                        .accessibilityLabel(LeadModel.shared.panelShown ? "Hide the panel" : "Show the panel")
+                        .help(LeadModel.shared.panelShown ? "Hide the panel" : "Show the panel")
+                    }
                 }
                 // Room for the traffic lights.
                 .padding(.leading, 78)
