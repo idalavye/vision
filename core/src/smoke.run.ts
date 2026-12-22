@@ -65,6 +65,15 @@ export async function smokeRun({ call, check, dataDir, piSessionsDir }: Smoke): 
 	const missing = await call("sessions.run", { sessionId: "nope" }).then(() => "resolved", (error: Error) => error.message);
 	check("sessions.run on an unknown session says so", missing === "That session is not one Vision can read.", missing);
 
+	const refusedWith = (promise: Promise<unknown>) => promise.then(() => "resolved", (error: Error) => error.message);
+	const opened = await call<{ sessionId: string; name: string; command: string }>("sessions.start", { space: "qa", ref: "pay-3 ", brief: "Write the acceptance tests.", cwd: dataDir });
+	const prompt = readFileSync(join(dataDir, "extension-data", "sessions", "runs", opened.sessionId, "prompt.txt"), "utf8");
+	check("sessions.start opens a session named <space> <ref> with the brief", opened.name === "qa pay-3" && prompt === "Write the acceptance tests.", opened);
+	check("sessions.start wants a real folder", (await refusedWith(call("sessions.start", { space: "qa", ref: "x", brief: "y", cwd: "relative" }))).includes("folder"));
+	check("sessions.start wants a space id", (await refusedWith(call("sessions.start", { space: "Q A", ref: "x", brief: "y", cwd: dataDir }))).includes("space"));
+	check("sessions.stop stops a session it started", (await call<{ stopped: boolean }>("sessions.stop", { sessionId: opened.sessionId })).stopped);
+	check("sessions.stop leaves others alone", (await refusedWith(call("sessions.stop", { sessionId: "run-1" }))).includes("did not start"));
+
 	const kept = await call<{ path: string }>("sessions.remember", { space: "oncall", session: "oncall PAY-77", text: "Read the payment logs\nbefore the tests." });
 	const memory = readFileSync(kept.path, "utf8");
 	check("sessions.remember keeps feedback in the space's memory file in the data folder", kept.path === join(dataDir, "memory", "oncall.md") && memory.endsWith("(oncall PAY-77): Read the payment logs before the tests.\n"), memory);
