@@ -54,16 +54,23 @@ jobs:
           VISION_CORE: ${{ github.workspace }}/core/dist/main.js
         run: |
           export VISION_NODE="$(command -v node)"
+          ls -la .build/debug/Vision
           # macOS has no timeout(1); a snapshot run that hangs must not hold the runner for an hour.
-          limit() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+          limit() { perl -we 'alarm shift; exec @ARGV or die "could not run $ARGV[0]: $!"' "$@"; }
           status=0
-          if grep -q -- "--snapshot-lead" Sources/Vision/*.swift; then
-            limit 600 ./.build/debug/Vision --snapshot-lead .build/snapshots-lead 2>&1 | tee lead-snapshot.log || status=1
-          fi
-          limit 1200 ./.build/debug/Vision --snapshot .build/snapshots 2>&1 | tee snapshot.log || true
+          set +e
+          limit 600 ./.build/debug/Vision --snapshot-lead "$PWD/.build/snapshots-lead" > lead-snapshot.log 2>&1
+          echo "lead snapshot run ended with $?"
+          cat lead-snapshot.log
+          limit 1200 ./.build/debug/Vision --snapshot "$PWD/.build/snapshots" > snapshot.log 2>&1
+          echo "snapshot run ended with $?"
+          cat snapshot.log
+          set -e
+          ls .build/snapshots-lead || true
           echo "--- checks that failed ---"
-          grep -h "FAIL" *snapshot.log || echo "none"
-          if [ -f lead-snapshot.log ] && grep -q "FAIL" lead-snapshot.log; then status=1; fi
+          grep -h "FAIL" lead-snapshot.log snapshot.log || echo "none"
+          grep -q "lead: ok" lead-snapshot.log || status=1
+          if grep -q "FAIL" lead-snapshot.log; then status=1; fi
           exit $status
 
       - name: Upload snapshots
