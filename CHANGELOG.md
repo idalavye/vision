@@ -8,6 +8,8 @@ short `- ` line per change. `scripts/bump-version.mjs` turns Unreleased into the
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-23
+
 - Home is three columns: the assistant and your spaces (Task, Review, QA, On-call and any you add) with their sessions on the left, the assistant's screen or a session in the middle, and a panel with what is live, your sources, a session's terminal and changes, and settings on the right.
 - The assistant watches every session and keeps a step-by-step log: what started, finished, stopped or waits on you. "Waiting on you" stands at the top of its screen.
 - Open a session to follow its run, comment while it works or stop it and steer it somewhere else, stop and resume it, and answer its question in place.
