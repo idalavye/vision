@@ -26,16 +26,19 @@ Home is three columns. This page says what each does today, where its logic live
 
 ## Where the assistant's freedom ends
 
-On its own the assistant may only do what stays on this Mac, and only as far as you let it:
+The assistant in the chat has three session tools: `message_session` (a comment, or a steer), `stop_session` and
+`start_session`. The same switches govern the lead's own decisions on screen and these tools:
 
-| Switch | Default | What it lets the assistant do |
+| Switch | Default | What it lets the assistant do without asking |
 |---|---|---|
-| It makes small decisions itself | on | Stop, resume, queue and message sessions. |
-| It may start sessions on its own | off | Start a session in a space. pi runs commands without asking, so this waits for you. |
+| It makes small decisions itself | off | Stop, resume, queue and message sessions on this Mac. |
+| It may start sessions on its own | off | Start a session in a space. pi runs commands without asking. |
 
-There is no action for anything that leaves the Mac. Comments, approvals, merges and Slack or Jira messages are drafts
-with a Send button, as [CONTRIBUTING.md](../CONTRIBUTING.md)'s first rule says. What the assistant was not allowed to do
-shows in the log as "Would …, but …".
+With a switch off, each tool call waits in the chat for your Allow, and a decision on screen shows in the log as
+"Would …, but …". "Always allow" on a call turns its switch on, and the panel's Settings shows it.
+
+There is no tool or action for anything that leaves the Mac. Comments, approvals, merges and Slack or Jira messages are
+drafts with a Send button, as [CONTRIBUTING.md](../CONTRIBUTING.md)'s first rule says.
 
 ## Where it lives
 
@@ -50,12 +53,12 @@ shows in the log as "Would …, but …".
   folder with a brief, named `<space> <ref>`; `sessions.stop` stops one it started; `sessions.remember` appends feedback
   to `~/.vision/memory/<space>.md`. Vision's extension for pi takes `pi.send` with `mode: "steer"` and `pi.stop`, which
   stops the run under way (Escape in pi's own window). Sessions running an older copy of the extension need it
-  installed again from Settings → Tools.
+  installed again from Settings → Tools. `lead.setPolicy` and `lead.policy` carry the two switches between the app and
+  the core.
 
 ## Not built yet
 
-- The assistant does not yet act by itself on a schedule: its decisions come from what the core reports and from your
-  presses and ready requests. Letting the AI behind the chat call these actions is the next step.
+- The assistant acts when you write to it or press something; it does not yet wake by itself when a session changes.
 - The memory file is written, but sessions are not yet given it when they start.
 - Changed lines are counted from the edits a session made (lines written and lines they replaced), not from git.
 - GitLab review requests, Jira "ready for QA" and Slack on-call threads do not yet open sessions in their space.

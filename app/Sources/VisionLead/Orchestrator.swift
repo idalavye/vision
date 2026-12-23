@@ -242,6 +242,12 @@ public struct Orchestrator: Sendable {
         log(.noted, session, text, now)
     }
 
+    /// Something the assistant did elsewhere, such as through a tool in the chat, put in the log as what it was.
+    @discardableResult
+    public mutating func record(_ kind: Decision.Kind, session: String? = nil, text: String, now: Date) -> Decision {
+        log(kind, session, text, now)
+    }
+
     /// The log as the screen shows it: with quiet steps on, only what stands out and what was done.
     public var shownDecisions: [Decision] {
         guard policy.quietSteps else { return decisions }

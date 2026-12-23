@@ -6,6 +6,7 @@ import { listPiSessions, piSessionsDir } from "./pi.js";
 import { sessionTools } from "./read.js";
 import { readRun } from "./run.js";
 import { piRunner, type Run, standInRunner } from "../delegation/runner.js";
+import { leadPolicy } from "../lead.js";
 
 /** Reads the coding-agent sessions you run in a terminal. pi today; opencode has no reader yet. */
 export default function sessions(vision: VisionAPI): void {
@@ -22,7 +23,7 @@ export default function sessions(vision: VisionAPI): void {
 	// runs in print mode over the brief in the folder named, as delegation's pieces do, and cannot push anywhere.
 	const runner = process.env.VISION_PIECE_RUNNER === "stand-in" ? standInRunner : piRunner;
 	const started = new Map<string, Run>();
-	vision.registerMethod("sessions.start", async (params) => {
+	const start = async (params: Record<string, unknown>) => {
 		const text = (key: string) => (typeof params[key] === "string" ? (params[key] as string).trim() : "");
 		const space = text("space");
 		const ref = text("ref").replace(/\s+/g, " ");
@@ -47,7 +48,46 @@ export default function sessions(vision: VisionAPI): void {
 		run.pid = (await runner.start(run)).pid;
 		started.set(sessionId, run);
 		return { sessionId, name: run.name, command: runner.command(run) };
+	};
+	vision.registerMethod("sessions.start", start);
+	// The app says how far the assistant may go on its own; until it does, every call waits for a press.
+	vision.registerMethod("lead.setPolicy", (params) => {
+		leadPolicy.smallDecisions = params.smallDecisions === true;
+		leadPolicy.startsSessions = params.startsSessions === true;
+		return { ...leadPolicy };
 	});
+	vision.registerMethod("lead.policy", () => ({ ...leadPolicy }));
+	vision.registerTools(() => [
+		{
+			name: "start_session",
+			description:
+				"Start a coding-agent session (pi, in print mode) in one of the engineer's spaces, in a folder on this Mac, with a brief. It is named “<space> <ref>”. pi runs commands without asking, so the engineer allows each start unless they switched starting on.",
+			parameters: {
+				type: "object",
+				properties: {
+					space: { type: "string", description: "The space's id: task, review, qa, oncall, or one the engineer added." },
+					ref: { type: "string", description: "What it works on: an issue key such as PAY-1312, or a few words." },
+					brief: { type: "string", description: "What the session should do, in full." },
+					cwd: { type: "string", description: "The absolute path of the folder to work in." },
+				},
+				required: ["space", "ref", "brief", "cwd"],
+				additionalProperties: false,
+			},
+			title: (args) => `Start ${String(args.space ?? "")} ${String(args.ref ?? "")}`.trim(),
+			always: {
+				allowed: () => leadPolicy.startsSessions,
+				remember: () => {
+					leadPolicy.startsSessions = true;
+					vision.notify("lead.policy", { ...leadPolicy });
+				},
+			},
+			run: async (args) => {
+				const opened = (await start(args)) as { name: string; command: string };
+				return `Started ${opened.name}. To take it over in a terminal: ${opened.command}`;
+			},
+		},
+	]);
+
 	// Stops a session this core started, when it is not connected to Vision's extension for pi.
 	vision.registerMethod("sessions.stop", async (params) => {
 		const run = started.get(typeof params.sessionId === "string" ? params.sessionId : "");

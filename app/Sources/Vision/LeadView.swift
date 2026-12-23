@@ -31,6 +31,8 @@ struct LeadView: View {
             }
         }
         .onChange(of: model.sessions, initial: true) { lead.observe(model) }
+        .onChange(of: model.chat) { lead.logToolCalls(model.chat) }
+        .task { await lead.syncPolicy(model) }
         .onChange(of: model.piLink) { lead.observe(model) }
         .onChange(of: model.route) {
             // A message to the assistant from anywhere brings its screen forward.
@@ -382,8 +384,9 @@ struct AssistantScreen: View {
             }
 
             VStack(spacing: 10) {
-                LeadComposer(placeholder: "Write to the assistant", footer: model.connectionSummary) { text in
-                    Task { await model.send(text) }
+                // The app's own message box: images, slash commands and the model picker come with it.
+                Composer(placeholder: "Write to the assistant", large: true) { text, images in
+                    Task { await model.send(text, images: images) }
                 }
                 HStack(spacing: 8) {
                     ForEach(QuickRequest.allCases, id: \.self) { request in
@@ -506,10 +509,14 @@ private struct LeadChatLine: View {
         case .assistant:
             HStack(alignment: .top, spacing: 10) {
                 AssistantMark(size: 14).padding(.top, 3)
-                if message.pending {
-                    Text("Thinking…").font(.system(size: 14)).foregroundStyle(P.textSecondary)
-                } else {
-                    MarkdownText(source: message.text)
+                VStack(alignment: .leading, spacing: 8) {
+                    // What it read or ran, and any call waiting for your press, stands above the answer.
+                    if !message.tools.isEmpty { ToolCallList(calls: message.tools) }
+                    if message.pending {
+                        Text("Thinking…").font(.system(size: 14)).foregroundStyle(P.textSecondary)
+                    } else {
+                        MarkdownText(source: message.text)
+                    }
                 }
             }
         case .problem:

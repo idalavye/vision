@@ -299,6 +299,55 @@ final class LeadModel {
         change(&policy)
         orchestrator.policy = policy
         if let data = try? JSONEncoder().encode(policy) { Settings.set(String(decoding: data, as: UTF8.self), for: "lead.policy") }
+        Task { await syncPolicy(AppModel.shared) }
+    }
+
+    private struct CorePolicy: Codable, Sendable {
+        var smallDecisions: Bool
+        var startsSessions: Bool
+    }
+
+    /// Tells the core how far the assistant's session tools may go without a press in the chat.
+    func syncPolicy(_ app: AppModel) async {
+        guard let core = app.core else { return }
+        let _: CorePolicy? = try? await core.call("lead.setPolicy", [
+            "smallDecisions": .bool(policy.smallDecisions), "startsSessions": .bool(policy.startsSessionsOnItsOwn),
+        ])
+    }
+
+    /// "Always allow" on a session tool in the chat turned a switch on in the core: show it here too.
+    func pullPolicy(_ app: AppModel) async {
+        guard let core = app.core, let theirs: CorePolicy = try? await core.call("lead.policy") else { return }
+        guard theirs.smallDecisions != policy.smallDecisions || theirs.startsSessions != policy.startsSessionsOnItsOwn else { return }
+        var policy = orchestrator.policy
+        policy.smallDecisions = theirs.smallDecisions
+        policy.startsSessionsOnItsOwn = theirs.startsSessions
+        orchestrator.policy = policy
+        if let data = try? JSONEncoder().encode(policy) { Settings.set(String(decoding: data, as: UTF8.self), for: "lead.policy") }
+    }
+
+    // MARK: The assistant's own calls
+
+    @ObservationIgnored private var loggedCalls: Set<String> = []
+
+    /// What the assistant did to sessions through its tools in the chat goes into the log, once each, when it ended.
+    func logToolCalls(_ chat: [ChatMessage]) {
+        let kinds: [String: Decision.Kind] = ["message_session": .messaged, "stop_session": .stopped, "start_session": .started]
+        var changed = false
+        for message in chat {
+            for call in message.tools where kinds[call.name] != nil && ["done", "failed", "denied"].contains(call.status) && !loggedCalls.contains(call.id) {
+                loggedCalls.insert(call.id)
+                let text: String
+                switch call.status {
+                case "done": text = "\(call.title) (from the chat)."
+                case "denied": text = "\(call.title): you did not allow it."
+                default: text = "\(call.title) failed: \(call.detail ?? "no reason given")."
+                }
+                orchestrator.record(call.status == "done" ? kinds[call.name] ?? .noted : .held, text: text, now: .now)
+                changed = true
+            }
+        }
+        if changed { saveDecisions() }
     }
 
     private func saveSpaces() {

@@ -183,6 +183,7 @@ final class AppModel {
                     switch method {
                     case "chat.tool": self?.noteToolCall(line)
                     case "mcp.credentials": await self?.keepMcpSignIns()
+                    case "lead.policy": if let self { await LeadModel.shared.pullPolicy(self) }
                     default: await self?.refresh()
                     }
                 }

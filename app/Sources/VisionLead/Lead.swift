@@ -174,8 +174,9 @@ public enum MessageMode: String, Codable, Sendable {
 public struct LeadPolicy: Codable, Hashable, Sendable {
     /// pi runs commands without asking, so the assistant starts sessions on its own only with this on.
     public var startsSessionsOnItsOwn = false
-    /// It stops, resumes, queues and messages sessions without asking first.
-    public var smallDecisions = true
+    /// It stops, resumes, queues and messages sessions without asking first. Off until the engineer turns it on: a
+    /// message to a session can set pi running commands.
+    public var smallDecisions = false
     /// macOS notifications only for what needs a decision.
     public var notifyOnlyDecisions = true
     /// Step summaries stay out of the log; decisions still show.

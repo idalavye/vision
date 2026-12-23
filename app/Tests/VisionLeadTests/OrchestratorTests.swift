@@ -8,8 +8,10 @@ final class OrchestratorTests: XCTestCase {
         SessionReport(id: id, name: name, cwd: "/work/pay", lastActivity: t0.addingTimeInterval(minutes * 60), coreState: state, taskId: task, lastLine: line, connected: true)
     }
 
-    private func primed(_ reports: [SessionReport]) -> Orchestrator {
-        var lead = Orchestrator()
+    private func primed(_ reports: [SessionReport], small: Bool = true) -> Orchestrator {
+        var policy = LeadPolicy()
+        policy.smallDecisions = small
+        var lead = Orchestrator(policy: policy)
         lead.observe(reports, now: t0)
         return lead
     }
@@ -92,9 +94,10 @@ final class OrchestratorTests: XCTestCase {
         XCTAssertFalse(lead.perform(.start(space: "nowhere", ref: "PAY-4", brief: "x"), by: .you, now: t0).allowed)
     }
 
-    func testSmallDecisionsCanBeLeftToYou() {
-        var lead = primed([report("a", "review PAY-1", "working")])
-        lead.policy.smallDecisions = false
+    func testSmallDecisionsAreLeftToYouUntilAllowed() {
+        XCTAssertFalse(LeadPolicy().smallDecisions)
+        XCTAssertFalse(LeadPolicy().startsSessionsOnItsOwn)
+        var lead = primed([report("a", "review PAY-1", "working")], small: false)
         let outcome = lead.perform(.stop("a"), by: .assistant, now: t0)
         XCTAssertFalse(outcome.allowed)
         XCTAssertEqual(lead.decisions.first?.text, "Would stop review PAY-1, but small decisions are left to you.")
@@ -126,6 +129,13 @@ final class OrchestratorTests: XCTestCase {
         _ = lead.perform(.stop("a"), by: .you, now: t0)
         lead.policy.quietSteps = true
         XCTAssertEqual(lead.shownDecisions.map(\.kind), [.stopped])
+    }
+
+    func testRecordKeepsTheKind() {
+        var lead = primed([])
+        let decision = lead.record(.stopped, session: "x", text: "Stop review PAY-1.", now: t0)
+        XCTAssertEqual(lead.decisions.first, decision)
+        XCTAssertEqual(decision.kind, .stopped)
     }
 
     func testTheLogIsCapped() {

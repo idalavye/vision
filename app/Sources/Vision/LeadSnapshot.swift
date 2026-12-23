@@ -58,14 +58,14 @@ enum LeadSnapshot {
         steps: [
             .init(id: 1, kind: .you, text: "Checkout is returning 500s since 14:00. Find out why; don't deploy anything."),
             .init(id: 2, kind: .agent, text: "I'll start with the payment service's logs and the last deploys."),
-            .init(id: 3, kind: .tool, text: "Ran kubectl logs deploy/payments --since=1h", tool: "bash"),
-            .init(id: 4, kind: .error, text: "bash failed: error: You must be logged in to the server (Unauthorized)", tool: "bash"),
-            .init(id: 5, kind: .tool, text: "Ran kubectl config use-context staging", tool: "bash"),
-            .init(id: 6, kind: .error, text: "bash failed: error: no context exists with the name: \"staging\"", tool: "bash"),
-            .init(id: 7, kind: .subagent, text: "Read the last three merge requests to the payment service and list what changed in the refund path.", tool: "subagent"),
-            .init(id: 8, kind: .tool, text: "Read src/refunds/capture.ts", tool: "read"),
-            .init(id: 9, kind: .tool, text: "Edited src/refunds/capture.ts (+4 −1)", tool: "edit"),
-            .init(id: 10, kind: .agent, text: "The 500s start with !491, which rounds partial captures before the currency check. I have a fix on a local branch.\nShall I run the refund tests before you look?"),
+            .init(id: 3, kind: .subagent, text: "Read the last three merge requests to the payment service and list what changed in the refund path.", tool: "subagent"),
+            .init(id: 4, kind: .tool, text: "Read src/refunds/capture.ts", tool: "read"),
+            .init(id: 5, kind: .tool, text: "Edited src/refunds/capture.ts (+4 −1)", tool: "edit"),
+            .init(id: 6, kind: .tool, text: "Ran kubectl logs deploy/payments --since=1h", tool: "bash"),
+            .init(id: 7, kind: .error, text: "bash failed: error: You must be logged in to the server (Unauthorized)", tool: "bash"),
+            .init(id: 8, kind: .tool, text: "Ran kubectl config use-context staging", tool: "bash"),
+            .init(id: 9, kind: .error, text: "bash failed: error: no context exists with the name: \"staging\"", tool: "bash"),
+            .init(id: 10, kind: .agent, text: "The 500s start with !491, which rounds partial captures before the currency check. I have a fix on a local branch, but I cannot reach the cluster to confirm it.\nShall I run the refund tests before you look?"),
         ],
         changes: [.init(path: "src/refunds/capture.ts", added: 4, removed: 1), .init(path: "src/refunds/capture.test.ts", added: 18, removed: 0)],
         terminal: [
@@ -93,6 +93,9 @@ enum LeadSnapshot {
         check(lead.orchestrator.decisions.count >= 4, "changes since the last report become decisions")
         check(lead.waiting(model).contains { $0.target == .session("s2") } && lead.waiting(model).contains { $0.target == .session("s7") }, "the sessions waiting on you are listed first")
         check(lead.orchestrator.session("s6")?.space == "oncall" && lead.orchestrator.session("s7")?.space == nil, "sessions land in their space; one in a space you have not added goes to Other")
+        lead.stagePerform(.stop("s5"), by: .assistant, now: .now.addingTimeInterval(-150))
+        check(lead.orchestrator.session("s5")?.state == .working && lead.orchestrator.decisions.first?.kind == .held, "until you allow it, the assistant only says what it would do")
+        lead.setPolicy { $0.smallDecisions = true }
         lead.stagePerform(.stop("s5"), by: .assistant, now: .now.addingTimeInterval(-120))
         check(lead.orchestrator.session("s5")?.state == .stopped, "the assistant stops a session on this Mac on its own")
         lead.stagePerform(.start(space: "qa", ref: "PAY-1330", brief: "Write the acceptance tests"), by: .assistant, now: .now.addingTimeInterval(-60))
