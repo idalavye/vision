@@ -14,6 +14,7 @@ import { smokeModels } from "./smoke.models.js";
 import { smokeJira } from "./smoke.jira.js";
 import { smokeKeys } from "./smoke.keys.js";
 import { smokePi } from "./smoke.pi.js";
+import { smokeRun } from "./smoke.run.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dataDir = mkdtempSync(join(tmpdir(), "vision-smoke-"));
@@ -1236,6 +1237,7 @@ try {
 	checkOldDatabase();
 	await checkSuggestions();
 	await smokePi({ call, check, dataDir, agentDir: piAgentDir });
+	await smokeRun({ call, check, dataDir, piSessionsDir });
 	await smokeJira({ call, check, dataDir });
 	await smokeKeys({ call, check });
 	await smokeDelegation({ call, check, dataDir });

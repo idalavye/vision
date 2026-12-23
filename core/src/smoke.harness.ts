@@ -161,6 +161,13 @@ async function reading(smoke: Harness, model: StandInModel): Promise<void> {
 			offered,
 		);
 		check("the instructions ask for a read before an answer", words(model.requests.at(-1)?.messages[0]?.content).includes("read it with a tool"));
+		check("the lead's session tools are offered", ["message_session", "stop_session", "start_session"].every((name) => offered.includes(name)), offered);
+		check("the instructions make it the lead over sessions, with drafts still the engineer's", words(model.requests.at(-1)?.messages[0]?.content).includes("lead over the engineer's coding-agent sessions"));
+		const policy = await call<{ smallDecisions: boolean; startsSessions: boolean }>("lead.policy");
+		check("the assistant acts on sessions only on a press until the app says otherwise", !policy.smallDecisions && !policy.startsSessions, policy);
+		const set = await call<{ smallDecisions: boolean; startsSessions: boolean }>("lead.setPolicy", { smallDecisions: true, startsSessions: "yes" });
+		check("lead.setPolicy takes only true as on", set.smallDecisions && !set.startsSessions, set);
+		await call("lead.setPolicy", { smallDecisions: false, startsSessions: false });
 		check(
 			"asked about an issue, it answers from what the tool read",
 			["Totals drift after a currency switch", "Status: In Review", "Switch to EUR twice.", "Mert, 2026-12-01: The cache key lacks the currency."].every((part) => read.text.includes(part)),

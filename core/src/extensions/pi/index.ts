@@ -6,6 +6,7 @@ import { statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { VisionAPI } from "../../api.js";
 import { parseSessionName, piSessionsDir } from "../sessions/pi.js";
+import { leadPolicy } from "../lead.js";
 import { clip, loadJson, message, nameOf, param, saveJson } from "../shared.js";
 import { install, installState, uninstall } from "./install.js";
 import { Link, type LinkedSession } from "./link.js";
@@ -73,8 +74,66 @@ export default async function pi(vision: VisionAPI): Promise<void> {
 		messages: said,
 	});
 
-	// For the chat assistant: reading only. Nothing here lets it send a prompt; that stays the engineer's button.
+	// For the chat assistant as the lead: it reads what sessions said, and it may message, steer and stop a connected
+	// session. Those stay on this Mac, and each waits for the engineer's press in the chat unless they let it decide.
+	const find = (wanted: string) => {
+		const key = wanted.trim().toLowerCase();
+		const found = link.sessions().find((session) => session.id.toLowerCase() === key || session.name?.toLowerCase() === key);
+		if (!found) throw new Error(`No connected pi session is “${wanted}”. read_pi_messages lists the connected ones.`);
+		return found;
+	};
+	const always = {
+		allowed: () => leadPolicy.smallDecisions,
+		remember: () => {
+			leadPolicy.smallDecisions = true;
+			vision.notify("lead.policy", { ...leadPolicy });
+		},
+	};
 	vision.registerTools(() => [
+		{
+			name: "message_session",
+			description:
+				"Send a connected pi session a message. With steer, it stops what it is doing and goes on in the new direction; otherwise it reads the message when its current step ends.",
+			parameters: {
+				type: "object",
+				properties: {
+					session: { type: "string", description: "Its id or name, from read_pi_messages." },
+					text: { type: "string", description: "The message." },
+					steer: { type: "boolean", description: "Turn it now instead of after its current step." },
+				},
+				required: ["session", "text"],
+				additionalProperties: false,
+			},
+			title: (args) => `${args.steer === true ? "Steer" : "Message"} ${String(args.session ?? "")}`,
+			always,
+			run: async (args) => {
+				const session = find(String(args.session ?? ""));
+				const text = String(args.text ?? "").trim();
+				if (!text) throw new Error("The message is empty.");
+				const mode = args.steer === true ? "steer" : "comment";
+				const { queued } = await link.send(session.id, text, mode);
+				const note = `To ${labelOf(session)} · pi, from the assistant.`;
+				for (const id of tasksOf(session.name)) vision.tasks.addEvent(id, { kind: "Prompt", source: "assistant", who: "Assistant", text: clip(text, 2_000), note });
+				return `Sent to ${labelOf(session)}.${queued ? (mode === "steer" ? " It turns when its current step ends." : " It reads it when its current step ends.") : ""}`;
+			},
+		},
+		{
+			name: "stop_session",
+			description: "Stop the run under way in a connected pi session, as Escape does in its own window.",
+			parameters: {
+				type: "object",
+				properties: { session: { type: "string", description: "Its id or name, from read_pi_messages." } },
+				required: ["session"],
+				additionalProperties: false,
+			},
+			title: (args) => `Stop ${String(args.session ?? "")}`,
+			always,
+			run: async (args) => {
+				const session = find(String(args.session ?? ""));
+				await link.halt(session.id);
+				return `Stopped ${labelOf(session)}.`;
+			},
+		},
 		{
 			name: "read_pi_messages",
 			description: "Read the latest message each pi session sent to Vision, and which sessions are connected.",
@@ -134,11 +193,19 @@ export default async function pi(vision: VisionAPI): Promise<void> {
 		const typed = param(params, "taskId");
 		// Read before anything goes out, so a key that several tasks have sends nothing.
 		const from = typed ? (vision.tasks.find(typed)?.id ?? typed) : "";
-		const { queued } = await link.send(sessionId, text);
+		const mode = param(params, "mode") === "steer" ? "steer" : "comment";
+		const { queued } = await link.send(sessionId, text, mode);
 		const tasks = [...new Set([...(from ? [from] : []), ...tasksOf(session.name)])];
-		const note = `To ${labelOf(session)} · pi.${queued ? " It takes it up when its current run ends." : ""}`;
+		const note = `To ${labelOf(session)} · pi.${queued ? (mode === "steer" ? " It turns as soon as its current step ends." : " It takes it up when its current run ends.") : ""}`;
 		for (const id of tasks) vision.tasks.addEvent(id, { kind: "Prompt", source: "you", who: "You", text: clip(text, 2_000), note });
 		return { queued, tasks };
+	});
+
+	// Stops the run under way in one session, on the engineer's press or the lead's decision. Nothing leaves this Mac.
+	vision.registerMethod("pi.stop", async (params) => {
+		const sessionId = param(params, "sessionId");
+		if (!link.sessions().some((candidate) => candidate.id === sessionId)) throw new Error("That session is not connected, so it was not stopped.");
+		return link.halt(sessionId);
 	});
 
 	vision.on("shutdown", () => link.stop());

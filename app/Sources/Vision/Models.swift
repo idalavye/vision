@@ -119,6 +119,9 @@ struct AgentSession: Codable, Identifiable, Hashable, Sendable {
     var role: String?
     var issue: String?
     var taskId: String?
+    /// The space its name puts it in, and the last thing it said or did.
+    var space: String?
+    var lastLine: String?
 
     var title: String { name ?? URL(fileURLWithPath: cwd).lastPathComponent }
     var stateLabel: String { state == "waiting" ? "needs input" : state }

@@ -4,7 +4,8 @@
  *
  *     session → hello { nonce }                    vision → challenge { nonce, proof }
  *     session → join { proof, session }            vision → joined
- *     vision  → prompt { ref, text }               session → taken { ref, queued | error }
+ *     vision  → prompt { ref, text, mode }         session → taken { ref, queued | error }
+ *     vision  → stop { ref }                       session → taken { ref, stopped | error }
  *     session → message { ref, text }              vision → answer { ref, tasks | error }
  *     session → name { name }
  */
@@ -90,8 +91,20 @@ export class Link {
 		}
 	}
 
-	/** Hands a prompt to a session and waits for it to say it took it. */
-	send(sessionId: string, prompt: string): Promise<{ queued: boolean }> {
+	/**
+	 * Hands a prompt to a session and waits for it to say it took it. A comment waits for the step under way to end; a
+	 * steer turns the session at once.
+	 */
+	send(sessionId: string, prompt: string, mode: "comment" | "steer" = "comment"): Promise<{ queued: boolean }> {
+		return this.ask(sessionId, { type: "prompt", text: prompt, mode }).then((answer) => ({ queued: answer.queued === true }));
+	}
+
+	/** Asks a running session to stop where it is. */
+	halt(sessionId: string): Promise<{ stopped: boolean }> {
+		return this.ask(sessionId, { type: "stop" }).then((answer) => ({ stopped: answer.stopped === true }));
+	}
+
+	private ask(sessionId: string, frame: Record<string, unknown>): Promise<Record<string, unknown>> {
 		const connection = this.joined.get(sessionId);
 		if (!connection) return Promise.reject(new Error("That session is not connected, so nothing was sent."));
 		const ref = String(this.nextRef++);
@@ -100,11 +113,11 @@ export class Link {
 				clearTimeout(timer);
 				connection.waiting.delete(ref);
 				if (typeof answer.error === "string") reject(new Error(answer.error));
-				else resolve({ queued: answer.queued === true });
+				else resolve(answer);
 			};
 			const timer = setTimeout(() => finish({ error: "The session did not answer. Look at its terminal before sending again." }), TAKE_MS);
 			connection.waiting.set(ref, finish);
-			this.write(connection.socket, { type: "prompt", ref, text: prompt });
+			this.write(connection.socket, { ...frame, ref });
 		});
 	}
 

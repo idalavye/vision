@@ -44,12 +44,13 @@ function fakePi(id: string, name: string | null) {
 	const handlers = new Map<string, ((event: never, ctx: PiContext) => void)[]>();
 	const got: { text: string; deliverAs: string | undefined }[] = [];
 	let tool: Tool | undefined;
-	const state = { idle: true };
+	const state = { idle: true, aborted: 0 };
 	const ctx: PiContext = {
 		mode: "tui",
 		cwd: "/tmp/stand-in",
 		model: {},
 		isIdle: () => state.idle,
+		abort: () => void state.aborted++,
 		sessionManager: { getSessionId: () => id, getSessionFile: () => undefined, getSessionName: () => name ?? undefined },
 	};
 	const emit = (event: string, payload: object = {}) => {
@@ -129,6 +130,17 @@ export async function smokePi({ call, check, dataDir, agentDir }: Smoke): Promis
 	const compacting = await refused(call("pi.send", { sessionId: "stand-in-1", text: "x" }));
 	check("pi: a session that cannot take it says so, and nothing is recorded", compacting.includes("compacting") && (await flowOf()).flow.at(-1)?.text === "Then commit.", compacting);
 	session.emit("session_compact");
+	const steered = await call<{ queued: boolean }>("pi.send", { sessionId: "stand-in-1", text: "Use the v2 client instead.", mode: "steer" });
+	const turned = (await flowOf()).flow.at(-1);
+	check("pi: a steer turns a busy session as soon as its step ends", steered.queued && session.got.at(-1)?.deliverAs === "steer" && turned?.note?.includes("turns as soon as") === true, turned);
+	const stopped = await call<{ stopped: boolean }>("pi.stop", { sessionId: "stand-in-1" });
+	check("pi.stop stops the run under way", stopped.stopped && session.state.aborted === 1);
+	session.state.idle = true;
+	const idleStop = await refused(call("pi.stop", { sessionId: "stand-in-1" }));
+	check("pi.stop on a session at rest says so and does nothing", idleStop === "That session is not running." && session.state.aborted === 1, idleStop);
+	const nowhere = await refused(call("pi.stop", { sessionId: "nobody" }));
+	check("pi.stop on a session that is not connected stops nothing", nowhere.includes("not connected"), nowhere);
+	session.state.idle = false;
 
 	await call("tasks.setState", { id: task.id, state: "later" });
 	const answer = await session.tool()?.execute("t1", { text: "Tests pass. Say when to commit." });

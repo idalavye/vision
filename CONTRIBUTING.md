@@ -36,7 +36,7 @@ cd app && open --env VISION_DATA_DIR="$PWD/.build/sample-data" "$(./scripts/bund
 | Change | Run |
 |---|---|
 | Anything in `core/` | `npm run build && npm run smoke` in `core/`. Every line must say `ok`. |
-| Anything in `app/` | `swift build` with no warnings, then the snapshots below. |
+| Anything in `app/` | `swift build` with no warnings, `swift test`, then the snapshots below. |
 | Updating (`Update*.swift`, `Changelog.swift`) | `swift build` in `app/`, then `node --test scripts/tests/*.test.mjs`, which drives the built app against a stand-in server. |
 | Anything in `scripts/` or the packaging | `node --test scripts/tests/*.test.mjs`, then `app/scripts/package.sh` and open the bundle it prints. |
 
@@ -45,6 +45,11 @@ The app renders every screen to a PNG, light and dark, without touching the disp
 ```bash
 cd app && swift build && ./.build/debug/Vision --snapshot .build/snapshots
 ```
+
+`--snapshot-lead <folder>` renders only Home's three columns over sample sessions, and is quicker. The lead's own
+logic (spaces, session names, the assistant's decisions and where its freedom ends) is the `VisionLead` target in
+`app/Sources/VisionLead`, plain Foundation, with its tests in `app/Tests`. CI (`.github/workflows/ci.yml`) runs all of
+this on a macOS runner for every branch and uploads the pictures.
 
 Look at the pictures. A snapshot run uses its own throwaway data folder and keeps settings in memory, so it never
 reads your Keychain or your tasks.

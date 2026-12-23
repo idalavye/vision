@@ -1,23 +1,32 @@
 import AppKit
 import SwiftUI
 
-/// Puddle's tokens, light and dark. Values are copied from the design system's tokens.json.
+/// Vision's own tokens, light and dark: warm neutrals, calm like a desktop chat app, with one quiet accent kept for what
+/// waits on you, the assistant's mark and focus. Charcoal (the text colour) fills the primary buttons.
 enum P {
-    static let bg = dynamic(0xF0F7FB, 0x0B1929)
-    static let bgSecondary = dynamic(0xE3EEF5, 0x112840)
-    static let bgHover = dynamic(0xD6E6F0, 0x173654)
-    static let text = dynamic(0x0A2540, 0xE0F2FE)
-    static let textSecondary = dynamic(0x4A7A96, 0x7DD3FC)
-    static let border = dynamic(0xC2D9E8, 0x1E4560)
-    static let primary = dynamic(0x0369A1, 0x38BDF8)
-    static let primaryLight = dynamic(0x0369A1, 0x38BDF8, lightAlpha: 0.08, darkAlpha: 0.10)
-    static let onPrimary = dynamic(0xFFFFFF, 0x0B1929)
-    static let caution = dynamic(0xB7791F, 0xFBBF24)
-    static let cautionLight = dynamic(0xB7791F, 0xFBBF24, lightAlpha: 0.12, darkAlpha: 0.14)
-    static let success = dynamic(0x2DA563, 0x58D391)
-    /// Puddle's glass fill and border: the translucent surface over a 16-point blur.
-    static let glass = dynamic(0xE0F2FE, 0x0B1929, lightAlpha: 0.55, darkAlpha: 0.65)
-    static let glassBorder = dynamic(0x93C5E1, 0x1E4560, lightAlpha: 0.35, darkAlpha: 0.5)
+    static let bg = dynamic(0xFAF9F5, 0x262624)
+    /// Cards: decisions, the message box.
+    static let card = dynamic(0xFFFFFF, 0x2F2E2B)
+    /// The sidebar.
+    static let bgSecondary = dynamic(0xF2F0EA, 0x1E1D1B)
+    static let bgHover = dynamic(0xE9E6DE, 0x34332F)
+    static let text = dynamic(0x1F1E1B, 0xECEBE6)
+    static let textSecondary = dynamic(0x6B6860, 0xA6A39B)
+    static let border = dynamic(0xE4E0D6, 0x3A3935)
+    static let primary = dynamic(0x3F6690, 0x8FB3DA)
+    static let primaryLight = dynamic(0x3F6690, 0x8FB3DA, lightAlpha: 0.08, darkAlpha: 0.12)
+    static let onPrimary = dynamic(0xFFFFFF, 0x1A1A18)
+    /// The fill of a primary button, and the words on it.
+    static let charcoal = dynamic(0x1F1E1B, 0xECEBE6)
+    static let onCharcoal = dynamic(0xFFFFFF, 0x1A1A18)
+    static let caution = dynamic(0xA2601B, 0xE0A85A)
+    static let cautionLight = dynamic(0xF6ECDD, 0x3A3225)
+    static let success = dynamic(0x3F8A5C, 0x7CC495)
+    /// What was glass is now the plain page: no blur, no tint.
+    static let glass = dynamic(0xFAF9F5, 0x262624)
+    static let glassBorder = dynamic(0xE4E0D6, 0x3A3935)
+    /// The soft shadow under cards.
+    static let shadow = dynamic(0x000000, 0x000000, lightAlpha: 0.06, darkAlpha: 0.3)
 
     enum Radius {
         static let xs: CGFloat = 4
@@ -25,6 +34,8 @@ enum P {
         static let md: CGFloat = 8
         static let base: CGFloat = 10
         static let xl: CGFloat = 16
+        static let card: CGFloat = 14
+        static let composer: CGFloat = 20
     }
 
     fileprivate static func dynamic(_ light: UInt32, _ dark: UInt32, lightAlpha: Double = 1, darkAlpha: Double = 1) -> Color {
@@ -58,10 +69,10 @@ enum PlatformColor: CaseIterable {
     /// Jira blue, GitLab orange, Slack aubergine and a slate. Dark mode takes lighter ones, to show on the dark page.
     private var hex: (light: UInt32, dark: UInt32) {
         switch self {
-        case .jira: (0x0052CC, 0x579DFF)
-        case .gitlab: (0xE2590A, 0xFC8A41)
-        case .slack: (0x6B1F6E, 0xD38BDB)
-        case .neutral: (0x546478, 0xA7B4C2)
+        case .jira: (0x4F79B5, 0x7EA6DD)
+        case .gitlab: (0xC27341, 0xE3A271)
+        case .slack: (0x8A5A8D, 0xC9A0CC)
+        case .neutral: (0x6B6860, 0xA6A39B)
         }
     }
 
@@ -102,6 +113,11 @@ extension Font {
     static let vRowTitle = Font.system(size: 13, weight: .semibold)
     static let vHeading = Font.system(size: 22, weight: .semibold)
     static let vDisplay = Font.system(size: 28, weight: .bold)
+    /// The calm headlines: the assistant's screen and a session's title.
+    static let vHeadline = Font.system(size: 32, weight: .regular, design: .serif)
+    static let vTitle = Font.system(size: 26, weight: .regular, design: .serif)
+    static let vChip = Font.system(size: 11, weight: .medium, design: .monospaced)
+    static let vSection = Font.system(size: 11, weight: .semibold)
 }
 
 /// A task id, issue key or merge request reference, set in mono on the primary tint.
