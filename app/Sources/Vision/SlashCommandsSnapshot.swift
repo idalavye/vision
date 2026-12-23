@@ -83,7 +83,8 @@ extension Snapshotter {
         model.route = .home
         model.chat = []
         let window = OffscreenWindow(size: CGSize(width: 1200, height: 760))
-        let host = NSHostingView(rootView: RootView().environment(model))
+        // Its clicks were measured with the message box in the middle of the page, where the old Home put it.
+        let host = NSHostingView(rootView: ComposerStage().environment(model))
         window.contentView = host
         window.orderFrontRegardless()
         defer { window.orderOut(nil) }

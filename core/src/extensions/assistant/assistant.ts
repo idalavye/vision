@@ -11,6 +11,7 @@ import { Calls, type Decision, type ToolCallView, type Turn } from "./calls.js";
 import { CODE_TOOL, codeExtension } from "./codemode.js";
 import { type ActiveConnection, PROVIDERS } from "./connection.js";
 import { hasImages, hasToolImages, localModelSees, replayed } from "./images.js";
+import { LEAD_INSTRUCTIONS } from "../lead.js";
 
 /** A message to the assistant: words, or words and images. */
 export type Input = string | (TextContent | ImageContent)[];
@@ -31,6 +32,7 @@ const INSTRUCTIONS = [
 	"set_task_key gives a task its Jira key, changes it or removes it, when the engineer asks.",
 	"set_task_state changes a task's state when the engineer asks: done closes it, later lets it wait, waiting puts it back on them.",
 	"Never say something was done unless a tool call did it.",
+	LEAD_INSTRUCTIONS,
 ].join("\n");
 
 /** Tool rounds one answer may take, so a model that loops stops. */

@@ -47,6 +47,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
             return
         }
+        if let folder = Snapshotter.leadFolder {
+            NSApp.setActivationPolicy(.accessory)
+            NSApp.windows.forEach { $0.orderOut(nil) }
+            Task { await LeadSnapshot.run(to: folder) }
+            return
+        }
         if let folder = Snapshotter.folder {
             NSApp.setActivationPolicy(.accessory)
             NSApp.windows.forEach { $0.orderOut(nil) }

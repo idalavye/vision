@@ -8,6 +8,14 @@ short `- ` line per change. `scripts/bump-version.mjs` turns Unreleased into the
 
 ## Unreleased
 
+- Home is three columns: the assistant and your spaces (Task, Review, QA, On-call and any you add) with their sessions on the left, the assistant's screen or a session in the middle, and a panel with what is live, your sources, a session's terminal and changes, and settings on the right.
+- The assistant watches every session and keeps a step-by-step log: what started, finished, stopped or waits on you. "Waiting on you" stands at the top of its screen.
+- Open a session to follow its run, comment while it works or stop it and steer it somewhere else, stop and resume it, and answer its question in place.
+- Start a session in a space from the sidebar's +. It is named `<space> <key>` and stays in that space.
+- A session that got stuck offers to keep your feedback in that space's memory file, or to fix it in a new session.
+- The assistant may stop, resume, queue and message sessions on this Mac on its own; starting sessions on its own stays off until you turn it on. Nothing leaves your Mac without your Send.
+- Changed: Vision has its own calm look, in warm neutrals with serif headlines, in light and dark.
+
 ## 0.5.0 - 2026-12-06
 
 - Fixed: the notch panel is sized from your screen's own notch instead of fixed numbers, and is a pill as tall as the menu bar where there is none.

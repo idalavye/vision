@@ -22,7 +22,7 @@ final class OffscreenWindow: NSWindow {
 @MainActor
 enum Snapshotter {
     /// True for a run that writes pictures and quits: `--snapshot`, `--icon` or the installer's art.
-    static var writesPictures: Bool { folder != nil || iconFolder != nil || installerArtFolder != nil }
+    static var writesPictures: Bool { folder != nil || leadFolder != nil || iconFolder != nil || installerArtFolder != nil }
 
     static var folder: URL? {
         let arguments = CommandLine.arguments

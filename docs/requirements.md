@@ -4,8 +4,9 @@ This is what Vision is to become. It replaces the separate app that was planned 
 is not being built, and its requirements are Vision's now. The app stays native, in Swift and SwiftUI, on macOS, over
 the same core.
 
-The rest of the docs say what Vision does today. This one says what it should do. A requirement here is not built
-unless [What Vision keeps, changes and drops](#what-vision-keeps-changes-and-drops) says so.
+The rest of the docs say what Vision does today. This one says what it should do. Home's three columns, spaces and the
+lead's session tools are built; [lead.md](lead.md) says what they do and what is not built yet. Anything else here is
+not built unless [What Vision keeps, changes and drops](#what-vision-keeps-changes-and-drops) says so.
 
 ## Who it is for
 
@@ -115,9 +116,9 @@ switched that on.
 | GitLab, Jira and Slack extensions, and the merge request review screen | **Keep.** The thread-by-thread review screen is where a Review session's work lands. |
 | The assistant on Pi Durable, MCP servers, skills, code mode, the AI connection | **Keep.** The assistant gains the session tools above and becomes the lead. |
 | Delegation: pieces in their own worktrees and sessions | **Keep.** It is how the assistant starts work; it may start pieces on its own when allowed. |
-| Vision's pi extension (Prompt, `message_vision`) | **Keep and extend**: messages reach the assistant; steering and questions while a session runs. |
-| Session names `<key>`, `review <key>`, `qa <key>` | **Change** to `<space> <key>` for any space. |
-| Home: the chat in the centre, a rail of tasks on the right | **Change** to the three columns above. |
+| Vision's pi extension (Prompt, `message_vision`) | **Keep and extend**: steer and stop are built; messages reaching the assistant are not yet. |
+| Session names `<key>`, `review <key>`, `qa <key>` | **Changed** to `<space> <ref>` for any space (built). |
+| Home: the chat in the centre, a rail of tasks on the right | **Changed** to the three columns above (built, see [lead.md](lead.md)). |
 | The Tasks and Sessions screens | **Change**: their lists move into the left rail and the assistant's screen; a task's own page stays. |
 | Watching (connected sources) | **Keep**, inside Settings. |
 | The notch, updates, Login item, permissions, Keychain | **Keep.** |
@@ -131,8 +132,9 @@ the core takes anything from it is open. In its alpha, Pi Roam's agents run with
 
 ## Open questions
 
-- Which steps may the assistant take without a press, and is "start sessions on its own" one setting or one per space?
-- Where does the memory file live (per repository, per space or per agent), and what goes in it?
+- Are the lead's two switches (small decisions, starting sessions) enough, or should they be set per space?
+- The memory file is per space today (`~/.vision/memory/<space>.md`). Should it also be per repository, and what goes
+  in it?
 - Which pi extensions for subagents and Q&A to adopt, and which to write.
 - Does a space have its own brief, skills or model?
 - Does the core take anything from Pi Roam?
