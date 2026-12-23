@@ -149,3 +149,21 @@ enum LeadSnapshot {
         NSApp.terminate(nil)
     }
 }
+
+/// The message box where the old Home put it: in the middle of the page, with the task rail's room on the right. The
+/// snapshot run's clicks on the message box were measured there; it is the same message box the assistant's screen uses.
+struct ComposerStage: View {
+    var body: some View {
+        VStack(spacing: 0) {
+            Color.clear.frame(height: TitleBarChrome.barHeight + 1)
+            HStack(spacing: 0) {
+                HomeView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                Color.clear.frame(width: TaskRail.width)
+            }
+        }
+        .modifier(HomeFlightLayer())
+        .background(P.bg)
+        .foregroundStyle(P.text)
+        .ignoresSafeArea(.container, edges: .top)
+    }
+}

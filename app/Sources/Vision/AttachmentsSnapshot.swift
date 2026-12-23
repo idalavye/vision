@@ -123,7 +123,7 @@ extension Snapshotter {
         attachments = Array(held.images.prefix(1))
         // Clicks only reach a window that is on a screen's list, so this one is put there far outside every screen.
         let clicked = OffscreenWindow(size: CGSize(width: 1200, height: 760))
-        clicked.contentView = NSHostingView(rootView: RootView().environment(model))
+        clicked.contentView = NSHostingView(rootView: ComposerStage().environment(model))
         clicked.orderFrontRegardless()
         defer { clicked.orderOut(nil) }
         try? await Task.sleep(for: .milliseconds(900))
